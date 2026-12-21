@@ -1,0 +1,231 @@
+"""The picture itself. The graphics card does the scaling: the widget only says where the texture goes."""
+import math
+
+from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
+
+from .loader import texture_from
+from .model import MAX_ZOOM, MIN_ZOOM, clamp_offset, fit_zoom, zoom_at
+
+
+class ImageView(Gtk.Widget):
+    __gsignals__ = {"zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+
+    def __init__(self):
+        super().__init__(hexpand=True, vexpand=True, focusable=True)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self.picture = self.texture = None
+        self.turns = 0                 # quarter turns, view only
+        self.fit = True
+        self.zoom = self.target = 1.0  # screen pixels per picture pixel
+        self.ox = self.oy = 0.0        # picture middle minus view middle, in widget units
+        self.pointer = (0.0, 0.0)
+        self.anchor = (0.0, 0.0)
+        self._tick = 0
+        self._last = None
+        self._anim = self._anim_iter = None
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._motion)
+        self.add_controller(motion)
+        scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll.connect("scroll", self._scroll)
+        self.add_controller(scroll)
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", self._drag_begin)
+        drag.connect("drag-update", self._drag_update)
+        drag.connect("drag-end", lambda *_: self.set_cursor(None))
+        self.add_controller(drag)
+        click = Gtk.GestureClick()
+        click.connect("pressed", self._pressed)
+        self.add_controller(click)
+        pinch = Gtk.GestureZoom()
+        pinch.connect("begin", lambda *_: setattr(self, "_pinch0", self.zoom))
+        pinch.connect("scale-changed", self._pinch)
+        self.add_controller(pinch)
+
+    # ---- what is shown
+    def show_picture(self, picture):
+        self._stop_animation()
+        self.picture = picture
+        self.texture = picture.texture if picture else None
+        self.turns = 0
+        self.ox = self.oy = 0.0
+        self.fit = True
+        self._stop_zoom()
+        if picture:
+            self.zoom = self.target = self._fit_zoom()
+            if picture.animation:
+                self._anim_iter = picture.animation.get_iter(None)
+                self._next_frame()
+        self.queue_draw()
+        self.emit("zoom-changed")
+
+    def _next_frame(self):
+        delay = self._anim_iter.get_delay_time()
+        if delay < 0:
+            return
+
+        def step():
+            self._anim_iter.advance(None)
+            self.texture = texture_from(self._anim_iter.get_pixbuf().copy())
+            self.queue_draw()
+            self._next_frame()
+            return False
+        self._anim = GLib.timeout_add(max(20, delay), step)
+
+    def _stop_animation(self):
+        if self._anim:
+            GLib.source_remove(self._anim)
+        self._anim = self._anim_iter = None
+
+    # ---- geometry
+    def _unit(self):
+        return 1.0 / max(1, self.get_scale_factor())   # widget units per screen pixel
+
+    def _size(self):
+        w, h = self.picture.width, self.picture.height
+        return (h, w) if self.turns % 2 else (w, h)
+
+    def _fit_zoom(self):
+        w, h = self._size()
+        u = self._unit()
+        return fit_zoom(w, h, self.get_width() / u, self.get_height() / u)
+
+    def _clamp(self):
+        w, h = self._size()
+        s = self.zoom * self._unit()
+        self.ox = clamp_offset(self.ox, w * s, self.get_width())
+        self.oy = clamp_offset(self.oy, h * s, self.get_height())
+
+    def can_pan(self):
+        if not self.picture:
+            return False
+        w, h = self._size()
+        s = self.zoom * self._unit()
+        return w * s > self.get_width() + 0.5 or h * s > self.get_height() + 0.5
+
+    def do_size_allocate(self, width, height, baseline):
+        if self.picture:
+            if self.fit:
+                self.zoom = self.target = self._fit_zoom()
+                GLib.idle_add(lambda: self.emit("zoom-changed"))
+            self._clamp()
+
+    # ---- zooming: the wheel sets a target, each frame moves part of the way there
+    def zoom_to(self, zoom, at=None, fit=False, smooth=True):
+        if not self.picture:
+            return
+        self.fit = fit
+        self.target = self._fit_zoom() if fit else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
+        self.anchor = at or (0.0, 0.0)
+        if not smooth:
+            self._stop_zoom()
+            self._set_zoom(self.target)
+        elif not self._tick:
+            self._last = None
+            self._tick = self.add_tick_callback(self._animate)
+
+    def zoom_by(self, factor, at=None):
+        self.zoom_to((self.target if self._tick else self.zoom) * factor, at)
+
+    def fit_to_window(self):
+        self.zoom_to(1.0, fit=True)
+
+    def _animate(self, _w, clock):
+        now = clock.get_frame_time()
+        dt = 1 / 60 if self._last is None else (now - self._last) / 1e6
+        self._last = now
+        k = 1.0 - math.exp(-dt / 0.045)
+        z = self.zoom * (self.target / self.zoom) ** k
+        done = abs(math.log(self.target / z)) < 0.002
+        self._set_zoom(self.target if done else z)
+        if done:
+            self._tick = 0
+            return False
+        return True
+
+    def _stop_zoom(self):
+        if self._tick:
+            self.remove_tick_callback(self._tick)
+        self._tick = 0
+
+    def _set_zoom(self, zoom):
+        self.ox = zoom_at(self.ox, self.anchor[0], self.zoom, zoom)
+        self.oy = zoom_at(self.oy, self.anchor[1], self.zoom, zoom)
+        self.zoom = zoom
+        self._clamp()
+        self.queue_draw()
+        self.emit("zoom-changed")
+
+    def rotate(self):
+        if self.picture:
+            self.turns = (self.turns + 1) % 4
+            self.ox = self.oy = 0.0
+            self.fit_to_window()
+            self._set_zoom(self.target)
+
+    # ---- drawing
+    def do_snapshot(self, snapshot):
+        if not self.texture:
+            return
+        s = self.zoom * self._unit()
+        w, h = self.picture.width * s, self.picture.height * s
+        u = self._unit()
+        sw, sh = self._size()
+        # keep the picture's edge on a whole screen pixel, so that 100 % is sharp
+        left = round((self.get_width() / 2 + self.ox - sw * s / 2) / u) * u
+        top = round((self.get_height() / 2 + self.oy - sh * s / 2) / u) * u
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(left + sw * s / 2, top + sh * s / 2))
+        snapshot.rotate(90 * self.turns)
+        if self.zoom >= 4:
+            how = Gsk.ScalingFilter.NEAREST      # show the pixels
+        elif self.zoom < 1:
+            how = Gsk.ScalingFilter.TRILINEAR    # mipmaps: no shimmer when small
+        else:
+            how = Gsk.ScalingFilter.LINEAR
+        snapshot.append_scaled_texture(self.texture, how, Graphene.Rect().init(-w / 2, -h / 2, w, h))
+        snapshot.restore()
+
+    # ---- pointer
+    def _from_middle(self, x, y):
+        return x - self.get_width() / 2, y - self.get_height() / 2
+
+    def _motion(self, _c, x, y):
+        self.pointer = (x, y)
+
+    def _scroll(self, ctl, dx, dy):
+        state = ctl.get_current_event_state()
+        smooth = ctl.get_unit() == Gdk.ScrollUnit.SURFACE
+        if smooth and not state & Gdk.ModifierType.CONTROL_MASK:   # two fingers on a touchpad move the picture
+            self.ox -= dx
+            self.oy -= dy
+            self._clamp()
+            self.queue_draw()
+            return True
+        step = dy / 100.0 if smooth else dy
+        self.zoom_by(1.2 ** -step, self._from_middle(*self.pointer))
+        return True
+
+    def _drag_begin(self, _g, _x, _y):
+        self._drag0 = (self.ox, self.oy)
+        if self.can_pan():
+            self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
+
+    def _drag_update(self, _g, dx, dy):
+        if self.picture:
+            self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
+            self._clamp()
+            self.queue_draw()
+
+    def _pressed(self, _g, n, x, y):
+        self.grab_focus()
+        if n == 2 and self.picture:
+            if self.fit:
+                self.zoom_to(1.0 if self.zoom < 0.999 else 2.0, self._from_middle(x, y))
+            else:
+                self.fit_to_window()
+
+    def _pinch(self, gesture, scale):
+        ok, x, y = gesture.get_bounding_box_center()
+        self.zoom_to(self._pinch0 * scale, self._from_middle(x, y) if ok else None, smooth=False)
