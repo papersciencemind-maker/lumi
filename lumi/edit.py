@@ -206,12 +206,16 @@ def tones(im, e, strip=1024):
     return out
 
 
+def toned(im, e):
+    """Light, colour, curve and HSL only."""
+    if any(e[k] for k, _ in LIGHT + COLOUR) or e["curve"] or e["hsl"]:
+        return tones(im, e)
+    return im
+
+
 def render(im, e, crop=True, fast=False):
     """fast: for the preview while a slider moves."""
-    out = geometry(im, e, crop, fast)
-    if any(e[k] for k, _ in LIGHT + COLOUR) or e["curve"] or e["hsl"]:
-        out = tones(out, e)
-    return out
+    return toned(geometry(im, e, crop, fast), e)
 
 
 # ---- saving

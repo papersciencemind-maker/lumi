@@ -4,11 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import edit, info, loader as loading, model
+from .preview import WHOLE, Preview
 from .loader import THUMB
 from .panel import Panel
 from .view import ImageView
 
-PREVIEW = 1600          # long side of the picture the sliders work on
 PANEL_MIN, PANEL_MAX = 250, 480
 
 
@@ -74,7 +74,8 @@ class Window(Gtk.ApplicationWindow):
         self.index = -1
         self.original = None            # the current picture as it is on disk
         self.edits, self.saved = {}, {}  # path -> edit; what of it has been written out
-        self.source = None              # (path, small Pillow copy) the preview is made from
+        self.preview = Preview(loading.pixels)   # used by the worker thread only
+        self._settling = 0
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.rendering = self.dirty = self.comparing = self.cropping = self.saving = False
         self.discard = False
@@ -108,6 +109,7 @@ class Window(Gtk.ApplicationWindow):
 
         self.view = ImageView()
         self.view.connect("crop-changed", self._crop_dragged)
+        self.view.connect("moved", self._view_moved)
         self.view.connect("zoom-changed", lambda *_: self.zoom_button.set_label(f"{self.view.zoom * 100:.0f}%"))
         self.message = Gtk.Label(label="Drop a picture here, or press Ctrl+O", wrap=True,
                                  halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, can_target=False)
@@ -490,6 +492,27 @@ class Window(Gtk.ApplicationWindow):
             self.comparing = on
             self.refresh()
 
+    def _view_moved(self, *_):
+        """Zoomed or panned an edited picture: once it rests, draw the new part sharp."""
+        if self._settling:
+            GLib.source_remove(self._settling)
+
+        def settled():
+            self._settling = 0
+            path = self.current()
+            if path and not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)) and not self.cropping:
+                self.refresh()
+            return False
+        self._settling = GLib.timeout_add(120, settled)
+
+    def _on_screen(self, width, height):
+        """Which part of a width x height result is visible, and how large."""
+        p = self.view.picture
+        if p and (p.width, p.height) == (width, height) and self.view.get_width() > 1:
+            return self.view.visible_part()
+        unit = 1.0 / max(1, self.view.get_scale_factor())
+        return WHOLE, model.fit_zoom(width, height, self.view.get_width() / unit, self.view.get_height() / unit)
+
     # ---- the preview, made on a worker thread; only the newest settings count
     def refresh(self):
         if not self._editable():
@@ -505,31 +528,34 @@ class Window(Gtk.ApplicationWindow):
             self.dirty = True
             return
         self.rendering, self.dirty = True, False
-        self.worker.submit(self._render, path, original, dict(e), not self.cropping, plain)
+        size = edit.frame_size if self.cropping else edit.output_size
+        region, scale = self._on_screen(*size(original.width, original.height, e))
+        self.worker.submit(self._render, path, original, dict(e), not self.cropping, plain, region, scale)
 
-    def _render(self, path, original, e, crop, plain):
-        texture = histogram = None
+    def _render(self, path, original, e, crop, plain, region, scale):
+        texture = histogram = detail = None
         try:
-            if not self.source or self.source[0] != path:
-                small = loading.pixels(path)
-                small.thumbnail((PREVIEW, PREVIEW))
-                self.source = (path, small)
-            shown = self.source[1] if plain else edit.render(self.source[1], e, crop, fast=True)
-            histogram = shown.histogram()
-            if not plain:
-                texture = loading.texture_from_image(shown)
+            self.preview.open(path)
+            if plain:
+                histogram = self.preview.proxy.histogram()
+            else:
+                base, part, covered = self.preview.render(e, crop, region, scale)
+                histogram = base.histogram()
+                texture = loading.texture_from_image(base)
+                if part:
+                    detail = (loading.texture_from_image(part), *covered)
         except Exception as error:
             print(f"lumi: preview failed: {error}")
-        GLib.idle_add(self._rendered, path, original, e, crop, texture, histogram)
+        GLib.idle_add(self._rendered, path, original, e, crop, texture, histogram, detail)
 
-    def _rendered(self, path, original, e, crop, texture, histogram):
+    def _rendered(self, path, original, e, crop, texture, histogram, detail):
         self.rendering = False
         current = path == self.current() and self.original is original
         if current and histogram:
             self.panel.set_histogram(histogram)
         if current and texture and not self.comparing and crop != self.cropping:
             size = edit.output_size if crop else edit.frame_size
-            self.view.set_preview(path, texture, *size(original.width, original.height, e))
+            self.view.set_preview(path, texture, *size(original.width, original.height, e), detail=detail)
             self._sync()
         if self.dirty:
             self.dirty = False
@@ -585,7 +611,7 @@ class Window(Gtk.ApplicationWindow):
         self.loader.forget(target)
         if target == path:                      # written over the original: the file is the edit now
             self.edits.pop(path, None)
-            self.source = None
+            self.preview.forget()
             self.index = -1
             self.go(self.paths.index(path))
             return False

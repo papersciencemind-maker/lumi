@@ -24,12 +24,16 @@ class Shown:
 
 class ImageView(Gtk.Widget):
     __gsignals__ = {"zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
-                    "crop-changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+                    "crop-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+                    "moved": (GObject.SignalFlags.RUN_FIRST, None, ())}     # another part is on screen now
 
     def __init__(self):
         super().__init__(hexpand=True, vexpand=True, focusable=True)
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.picture = self.texture = None
+        self.detail = None             # (texture, x0, y0, x1, y1): a sharp part laid over a small preview
+        self.anchor_from = (1.0, 0.0, 0.0)     # zoom and offset when the current zooming began
+        self._no_drag = False
         self.twin = None               # a view that shows the original beside this one
         self.lead = None               # set on that twin: it follows the zoom and position of this one
         self.turns = 0                 # quarter turns, view only
@@ -80,6 +84,7 @@ class ImageView(Gtk.Widget):
         self._stop_animation()
         self.picture = picture
         self.texture = picture.texture if picture else None
+        self.detail = None
         self.turns = 0
         self.ox = self.oy = 0.0
         self.fit = True
@@ -92,12 +97,13 @@ class ImageView(Gtk.Widget):
         self._redraw()
         self.emit("zoom-changed")
 
-    def set_preview(self, path, texture, width, height):
+    def set_preview(self, path, texture, width, height, detail=None):
         """Swap what is drawn, keeping zoom and position when the size is the same."""
         same = self.picture and (self.picture.width, self.picture.height) == (width, height)
         self._stop_animation()
         self.picture = Shown(path, texture, width, height)
         self.texture = texture
+        self.detail = detail
         if not same:
             self._stop_zoom()
             self.ox = self.oy = 0.0
@@ -108,6 +114,7 @@ class ImageView(Gtk.Widget):
 
     def set_crop(self, rect, lock=None):
         entering = self.crop is None
+        self.detail = None
         self.crop, self.crop_lock = (list(rect), lock) if rect else (None, None)
         if self.picture and (entering if rect else not entering):
             self._stop_zoom()
@@ -172,6 +179,7 @@ class ImageView(Gtk.Widget):
             if self.fit:
                 self.zoom = self.target = self._fit_zoom()
                 GLib.idle_add(lambda: self.emit("zoom-changed"))
+            GLib.idle_add(lambda: self.emit("moved"))
             self._clamp()
 
     # ---- zooming: the wheel sets a target, each frame moves part of the way there
@@ -181,6 +189,7 @@ class ImageView(Gtk.Widget):
         self.fit = fit
         self.target = self._fit_zoom() if fit else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
         self.anchor = at or (0.0, 0.0)
+        self.anchor_from = (self.zoom, self.ox, self.oy)
         if not smooth:
             self._stop_zoom()
             self._set_zoom(self.target)
@@ -213,12 +222,21 @@ class ImageView(Gtk.Widget):
         self._tick = 0
 
     def _set_zoom(self, zoom):
-        self.ox = zoom_at(self.ox, self.anchor[0], self.zoom, zoom)
-        self.oy = zoom_at(self.oy, self.anchor[1], self.zoom, zoom)
+        z0, ox0, oy0 = self.anchor_from
+        self.ox = zoom_at(ox0, self.anchor[0], z0, zoom)
+        self.oy = zoom_at(oy0, self.anchor[1], z0, zoom)
         self.zoom = zoom
         self._clamp()
         self._redraw()
         self.emit("zoom-changed")
+        self.emit("moved")
+
+    def visible_part(self):
+        """((x0, y0, x1, y1) of the picture on screen, screen pixels per picture pixel)."""
+        px, py, pw, ph = self._picture_box()
+        region = (max(0.0, -px / pw), max(0.0, -py / ph),
+                  min(1.0, (self.get_width() - px) / pw), min(1.0, (self.get_height() - py) / ph))
+        return region, self.zoom
 
     def rotate(self):
         if self.picture and not self.crop:
@@ -243,13 +261,20 @@ class ImageView(Gtk.Widget):
         snapshot.save()
         snapshot.translate(Graphene.Point().init(left + sw * s / 2, top + sh * s / 2))
         snapshot.rotate(90 * self.turns)
-        if self.zoom >= 4:
-            how = Gsk.ScalingFilter.NEAREST      # show the pixels
-        elif self.zoom < 1:
-            how = Gsk.ScalingFilter.TRILINEAR    # mipmaps: no shimmer when small
-        else:
-            how = Gsk.ScalingFilter.LINEAR
-        snapshot.append_scaled_texture(self.texture, how, Graphene.Rect().init(-w / 2, -h / 2, w, h))
+        def how(texture_pixels_wide, part_wide):
+            ratio = part_wide / texture_pixels_wide / u      # screen pixels per texture pixel
+            if self.zoom >= 4:
+                return Gsk.ScalingFilter.NEAREST      # show the pixels
+            if ratio < 0.7:
+                return Gsk.ScalingFilter.TRILINEAR    # mipmaps: no shimmer when small
+            return Gsk.ScalingFilter.LINEAR
+        snapshot.append_scaled_texture(self.texture, how(self.texture.get_width(), w),
+                                       Graphene.Rect().init(-w / 2, -h / 2, w, h))
+        if self.detail:
+            texture, x0, y0, x1, y1 = self.detail
+            snapshot.append_scaled_texture(texture, how(texture.get_width(), w * (x1 - x0)),
+                                           Graphene.Rect().init(-w / 2 + x0 * w, -h / 2 + y0 * h,
+                                                                (x1 - x0) * w, (y1 - y0) * h))
         snapshot.restore()
         if self.crop:
             self._snapshot_crop(snapshot)
@@ -319,6 +344,7 @@ class ImageView(Gtk.Widget):
             self.oy -= dy
             self._clamp()
             self._redraw()
+            self.emit("moved")
             return True
         step = dy / 100.0 if smooth else dy
         self.zoom_by(1.2 ** -step, self._from_middle(*self.pointer))
@@ -340,17 +366,22 @@ class ImageView(Gtk.Widget):
                 self._redraw()
                 self.emit("crop-changed")
             return
-        if self.picture:
+        # a hand that trembles during a double-click must not drag the picture back to where it was
+        if self.picture and not self._no_drag and not self._tick and abs(dx) + abs(dy) > 3:
             self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
             self._clamp()
             self._redraw()
+            self.emit("moved")
 
     def _drag_end(self, *_):
         self._handle = None
+        self._no_drag = False
         self.set_cursor(None)
 
     def _pressed(self, _g, n, x, y):
         self.grab_focus()
+        if n >= 2:
+            self._no_drag = True
         if n == 2 and self.picture and not self.crop:
             if self.fit:
                 self.zoom_to(1.0 if self.zoom < 0.999 else 2.0, self._from_middle(x, y))
