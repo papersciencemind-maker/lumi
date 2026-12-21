@@ -12,7 +12,7 @@ does the zooming and panning (GTK 4).
 | Rotate the view (the file is not changed) | R |
 | Show / hide the thumbnails | T, or the arrow at the bottom right |
 | Menu: fit, 100 %, copy, show in folder, set as wallpaper, details, Trash | right click |
-| File details / Move to Trash | I / Delete |
+| Details panel / Move to Trash | I / Delete |
 | Open | Ctrl+O, or drop a file on the window |
 
 Editing (crop, colours, markup) is not there yet.

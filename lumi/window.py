@@ -15,9 +15,13 @@ CSS = b"""
 .lumi-strip > row, .lumi-strip > child { padding: 3px; margin: 0 1px; border-radius: 10px; border: 2px solid transparent; }
 .lumi-strip > row:selected, .lumi-strip > child:selected { border-color: @theme_selected_bg_color; background: alpha(@theme_selected_bg_color, 0.18); }
 .lumi-thumb { border-radius: 7px; }
-.lumi-status { padding: 2px 8px; font-size: 0.88em; min-height: 26px; }
+.lumi-status { padding: 3px 14px 4px 14px; font-size: 0.88em; min-height: 26px; }
 .lumi-status button { min-height: 22px; min-width: 28px; padding: 0 2px; }
 .lumi-pill { border-radius: 999px; padding: 3px 10px; }
+.lumi-side { border-left: 1px solid alpha(currentColor, 0.10); }
+.lumi-side expander-widget > box { padding: 2px 0; }
+.lumi-side .lumi-section { font-weight: 600; }
+.lumi-side .lumi-key { font-size: 0.82em; }
 """
 
 
@@ -54,7 +58,12 @@ class Window(Gtk.ApplicationWindow):
         self.zoom_button.add_css_class("lumi-pill")
         self.zoom_button.set_focus_on_click(False)
         self.zoom_button.connect("clicked", lambda *_: self.view.zoom_to(1.0) if self.view.fit else self.view.fit_to_window())
-        for w in (button("view-fullscreen-symbolic", "Full screen (F)", self.toggle_fullscreen),
+        side_button = Gtk.ToggleButton(tooltip_text="Details panel (I)", action_name="win.sidebar")
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        side_button.set_icon_name("sidebar-show-right-symbolic" if theme.has_icon("sidebar-show-right-symbolic")
+                                  else "dialog-information-symbolic")
+        side_button.set_focus_on_click(False)
+        for w in (side_button, button("view-fullscreen-symbolic", "Full screen (F)", self.toggle_fullscreen),
                   button("object-rotate-right-symbolic", "Rotate the view (R)", lambda: self.view.rotate()),
                   button("list-add-symbolic", "Zoom in (+)", lambda: self.view.zoom_by(1.25)),
                   self.zoom_button,
@@ -90,30 +99,44 @@ class Window(Gtk.ApplicationWindow):
                                            transition_type=Gtk.RevealerTransitionType.SLIDE_UP)
 
         self.count_label = Gtk.Label(xalign=0, width_chars=12)
-        self.facts_label = Gtk.Label(hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        self.facts_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END)
         for label in (self.count_label, self.facts_label):
             label.add_css_class("dim-label")
         self.strip_button = Gtk.Button(tooltip_text="Show / hide the thumbnails (T)", halign=Gtk.Align.END)
         self.strip_button.add_css_class("flat")
         self.strip_button.set_focus_on_click(False)
         self.strip_button.connect("clicked", lambda *_: self.activate_action("win.strip", None))
-        right = Gtk.Box(halign=Gtk.Align.END, width_request=100)
-        right.append(Gtk.Box(hexpand=True))
-        right.append(self.strip_button)
-        status = Gtk.Box(spacing=8)
+        status = Gtk.CenterBox()                  # the facts stay in the true middle
         status.add_css_class("lumi-status")
-        status.append(self.count_label)
-        status.append(self.facts_label)
-        status.append(right)
+        status.set_start_widget(self.count_label)
+        status.set_center_widget(self.facts_label)
+        status.set_end_widget(self.strip_button)
 
         self.bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.bottom.add_css_class("lumi-bottom")
         self.bottom.append(self.strip_revealer)
         self.bottom.append(status)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         box.append(stage)
         box.append(self.bottom)
-        self.set_child(box)
+
+        # the panel on the right: details now, the editing tools later
+        self.side_wanted = bool(info.load_settings().get("sidebar", False))
+        self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12,
+                             margin_bottom=16, margin_start=14, margin_end=14)
+        self.details_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin_top=8)
+        heading = Gtk.Label(label="Information", xalign=0)
+        heading.add_css_class("lumi-section")
+        self.details_section = Gtk.Expander(label_widget=heading, expanded=True, child=self.details_grid)
+        self.panel.append(self.details_section)
+        side = Gtk.ScrolledWindow(child=self.panel, hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=264)
+        side.add_css_class("lumi-side")
+        self.side_revealer = Gtk.Revealer(child=side, transition_duration=180,
+                                          transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT)
+        row = Gtk.Box()
+        row.append(box)
+        row.append(self.side_revealer)
+        self.set_child(row)
         self._build_menu()
 
         keys = Gtk.EventControllerKey()
@@ -201,7 +224,32 @@ class Window(Gtk.ApplicationWindow):
         self.bottom.set_visible(bool(path) and not self.is_fullscreen())
         for action in self.needs_file:
             action.set_enabled(bool(path))
+        self.side_revealer.set_reveal_child(self.side_wanted and not self.is_fullscreen())
+        if self.side_wanted:
+            self._fill_details(path)
 
+    def _fill_details(self, path):
+        child = self.details_grid.get_first_child()
+        while child:
+            self.details_grid.remove(child)
+            child = self.details_grid.get_first_child()
+        for label, value in (info.details(path, self.view.picture) if path else []):
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            key = Gtk.Label(label=label, xalign=0)
+            key.add_css_class("dim-label")
+            key.add_css_class("lumi-key")
+            text = Gtk.Label(label=value, xalign=0, selectable=True, wrap=True, max_width_chars=22,
+                             width_chars=22, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            text.set_can_focus(False)
+            row.append(key)
+            row.append(text)
+            self.details_grid.append(row)
+
+    def _toggle_side(self):
+        self.side_wanted = not self.side_wanted
+        self.side_action.set_state(GLib.Variant("b", self.side_wanted))
+        info.save_setting("sidebar", self.side_wanted)
+        self._sync()
     def current(self):
         return self.paths[self.index] if 0 <= self.index < len(self.paths) else None
 
@@ -220,8 +268,11 @@ class Window(Gtk.ApplicationWindow):
         self.strip_action = Gio.SimpleAction.new_stateful("strip", None, GLib.Variant("b", self.strip_wanted))
         self.strip_action.connect("activate", lambda *_: self._toggle_strip())
         self.add_action(self.strip_action)
+        self.side_action = Gio.SimpleAction.new_stateful("sidebar", None, GLib.Variant("b", self.side_wanted))
+        self.side_action.connect("activate", lambda *_: self._toggle_side())
+        self.add_action(self.side_action)
         self.needs_file = [action("copy", self.copy_picture), action("folder", self.show_in_folder),
-                           action("wallpaper", self.use_as_wallpaper), action("details", self.show_details),
+                           action("wallpaper", self.use_as_wallpaper),
                            action("trash", self.ask_trash)]
 
         menu = Gio.Menu()
@@ -230,7 +281,7 @@ class Window(Gtk.ApplicationWindow):
                         (("Rotate the view", "rotate", "R"), ("Thumbnails", "strip", "T")),
                         (("Copy picture", "copy", "<Control>C"), ("Show in folder", "folder", None),
                          ("Set as wallpaper", "wallpaper", None)),
-                        (("File details", "details", "I"), ("Move to Trash", "trash", "Delete"))):
+                        (("Details panel", "sidebar", "I"), ("Move to Trash", "trash", "Delete"))):
             part = Gio.Menu()
             for label, name, accel in section:
                 item = Gio.MenuItem.new(label, "win." + name)
@@ -269,27 +320,6 @@ class Window(Gtk.ApplicationWindow):
 
     def _alert(self, message, detail):
         Gtk.AlertDialog(message=message, detail=detail).show(self)
-
-    def show_details(self):
-        path = self.current()
-        win = Gtk.Window(title="File details", transient_for=self, modal=True, resizable=False)
-        win.set_titlebar(Gtk.HeaderBar())
-        grid = Gtk.Grid(column_spacing=14, row_spacing=8, margin_top=16, margin_bottom=18,
-                        margin_start=20, margin_end=20)
-        for i, (label, value) in enumerate(info.details(path, self.view.picture)):
-            name = Gtk.Label(label=label, xalign=1, yalign=0)
-            name.add_css_class("dim-label")
-            text = Gtk.Label(label=value, xalign=0, selectable=True, wrap=True, width_chars=44, max_width_chars=44,
-                             wrap_mode=Pango.WrapMode.WORD_CHAR)
-            text.set_can_focus(False)
-            grid.attach(name, 0, i, 1, 1)
-            grid.attach(text, 1, i, 1, 1)
-        win.set_child(grid)
-        keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, k, *_: win.close() or True if k == Gdk.KEY_Escape else False)
-        win.add_controller(keys)
-        self.details_window = win
-        win.present()
 
     def ask_trash(self):
         path = self.current()
@@ -410,7 +440,7 @@ class Window(Gtk.ApplicationWindow):
             "minus": lambda: view.zoom_by(0.8), "KP_Subtract": lambda: view.zoom_by(0.8),
             "0": view.fit_to_window, "1": lambda: view.zoom_to(1.0),
             "r": view.rotate, "f": self.toggle_fullscreen, "F11": self.toggle_fullscreen,
-            "t": self._toggle_strip, "i": lambda: self.current() and self.show_details(),
+            "t": self._toggle_strip, "i": self._toggle_side,
             "Delete": lambda: self.current() and self.ask_trash(),
             "Menu": lambda: self.popup_menu(view.get_width() / 2, view.get_height() / 2),
             "Escape": lambda: self.unfullscreen() if self.is_fullscreen() else self.close(),
