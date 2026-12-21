@@ -38,6 +38,24 @@ def decode(path):
     return Picture(path, texture_from(pb.apply_embedded_orientation() or pb))
 
 
+def pixels(path):
+    """The picture as a Pillow image, upright; used for editing and saving."""
+    from PIL import Image
+    pb = GdkPixbuf.Pixbuf.new_from_file(path)
+    pb = pb.apply_embedded_orientation() or pb
+    mode = "RGBA" if pb.get_has_alpha() else "RGB"
+    data = pb.read_pixel_bytes().get_data()
+    need = pb.get_rowstride() * pb.get_height()
+    if len(data) < need:                       # the last row is not padded
+        data += bytes(need - len(data))
+    return Image.frombytes(mode, (pb.get_width(), pb.get_height()), data, "raw", mode, pb.get_rowstride())
+
+
+def texture_from_image(im):
+    fmt = Gdk.MemoryFormat.R8G8B8A8 if im.mode == "RGBA" else Gdk.MemoryFormat.R8G8B8
+    return Gdk.MemoryTexture.new(im.width, im.height, fmt, GLib.Bytes.new(im.tobytes()), im.width * len(im.mode))
+
+
 class Loader:
     """get(path, done): done(path, Picture or None, error text) runs on the main thread."""
 

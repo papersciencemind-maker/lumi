@@ -1,10 +1,14 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import info, model
+from . import edit, info, loader as loading, model
 from .loader import THUMB
+from .panel import Panel
 from .view import ImageView
+
+PREVIEW = 1600          # long side of the picture the sliders work on
 
 CSS = b"""
 .lumi-stage { background-color: alpha(black, 0.04); }
@@ -22,6 +26,9 @@ CSS = b"""
 .lumi-side expander-widget > box { padding: 2px 0; }
 .lumi-side .lumi-section { font-weight: 600; }
 .lumi-side .lumi-key { font-size: 0.82em; }
+.lumi-side .lumi-title { font-weight: 700; font-size: 1.08em; }
+.lumi-side .lumi-round { border-radius: 999px; min-width: 26px; min-height: 26px; padding: 0; font-weight: 700; }
+.lumi-side .lumi-scale { padding: 2px 0 0 0; margin: 0 -6px; }
 """
 
 
@@ -40,6 +47,12 @@ class Window(Gtk.ApplicationWindow):
         self.store = Gio.ListStore(item_type=Item)
         self.paths = []
         self.index = -1
+        self.original = None            # the current picture as it is on disk
+        self.edits, self.saved = {}, {}  # path -> edit; what of it has been written out
+        self.source = None              # (path, small Pillow copy) the preview is made from
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.rendering = self.dirty = self.comparing = self.cropping = self.saving = False
+        self.discard = False
 
         self.header = Gtk.HeaderBar()
         self.title_label = Gtk.Label(label="Lumi", ellipsize=Pango.EllipsizeMode.MIDDLE)
@@ -58,10 +71,8 @@ class Window(Gtk.ApplicationWindow):
         self.zoom_button.add_css_class("lumi-pill")
         self.zoom_button.set_focus_on_click(False)
         self.zoom_button.connect("clicked", lambda *_: self.view.zoom_to(1.0) if self.view.fit else self.view.fit_to_window())
-        side_button = Gtk.ToggleButton(tooltip_text="Details panel (I)", action_name="win.sidebar")
-        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-        side_button.set_icon_name("sidebar-show-right-symbolic" if theme.has_icon("sidebar-show-right-symbolic")
-                                  else "dialog-information-symbolic")
+        side_button = Gtk.ToggleButton(icon_name="document-edit-symbolic", tooltip_text="Edit (E)",
+                                       action_name="win.edit")
         side_button.set_focus_on_click(False)
         for w in (side_button, button("view-fullscreen-symbolic", "Full screen (F)", self.toggle_fullscreen),
                   button("object-rotate-right-symbolic", "Rotate the view (R)", lambda: self.view.rotate()),
@@ -71,6 +82,7 @@ class Window(Gtk.ApplicationWindow):
             self.header.pack_end(w)
 
         self.view = ImageView()
+        self.view.connect("crop-changed", self._crop_dragged)
         self.view.connect("zoom-changed", lambda *_: self.zoom_button.set_label(f"{self.view.zoom * 100:.0f}%"))
         self.message = Gtk.Label(label="Drop a picture here, or press Ctrl+O", wrap=True,
                                  halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, can_target=False)
@@ -120,18 +132,11 @@ class Window(Gtk.ApplicationWindow):
         box.append(stage)
         box.append(self.bottom)
 
-        # the panel on the right: details now, the editing tools later
-        self.side_wanted = bool(info.load_settings().get("sidebar", False))
-        self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=12,
-                             margin_bottom=16, margin_start=14, margin_end=14)
-        self.details_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin_top=8)
-        heading = Gtk.Label(label="Information", xalign=0)
-        heading.add_css_class("lumi-section")
-        self.details_section = Gtk.Expander(label_widget=heading, expanded=True, child=self.details_grid)
-        self.panel.append(self.details_section)
-        side = Gtk.ScrolledWindow(child=self.panel, hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=264)
-        side.add_css_class("lumi-side")
-        self.side_revealer = Gtk.Revealer(child=side, transition_duration=180,
+        # the panel on the right: editing tools and, on request, the file's details
+        self.show_info = bool(info.load_settings().get("sidebar", False))
+        self.show_edit = False
+        self.panel = Panel(self)
+        self.side_revealer = Gtk.Revealer(child=self.panel, transition_duration=180,
                                           transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT)
         row = Gtk.Box()
         row.append(box)
@@ -142,11 +147,13 @@ class Window(Gtk.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
+        keys.connect("key-released", lambda _c, k, *_: self.compare(False) if Gdk.keyval_name(k) in ("b", "B") else None)
         self.add_controller(keys)
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._dropped)
         self.add_controller(drop)
         self.connect("notify::fullscreened", self._fullscreen_changed)
+        self.connect("close-request", self._closing)
         self._sync()
 
     # ---- opening and moving through a folder
@@ -171,6 +178,8 @@ class Window(Gtk.ApplicationWindow):
             return
         self.index = index
         path = self.paths[index]
+        self.original = None
+        self._reset_tools()
         near = [path] + [self.paths[i] for i in (index + 1, index - 1) if 0 <= i < len(self.paths)]
         self.loader.want(near)
         self.loader.get(path, self._loaded)
@@ -193,8 +202,12 @@ class Window(Gtk.ApplicationWindow):
     def _loaded(self, path, picture, error):
         if self.index < 0 or path != self.paths[self.index]:
             return
+        self.original = picture
         self.view.show_picture(picture)
         self._say("" if picture else "Could not open this picture.\nThe file may be damaged or of an unsupported kind.")
+        self._reset_tools()
+        if not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)):
+            self.refresh()
         self._sync()
 
     def _say(self, text):
@@ -210,7 +223,7 @@ class Window(Gtk.ApplicationWindow):
             self.facts_label.set_label("")
         else:
             name = os.path.basename(path)
-            self.title_label.set_label(name)
+            self.title_label.set_label(name + ("  •" if self._unsaved(path) else ""))
             self.set_title(name)
             self.count_label.set_label(f"{self.index + 1} / {len(self.paths)}")
             p = self.view.picture
@@ -224,32 +237,296 @@ class Window(Gtk.ApplicationWindow):
         self.bottom.set_visible(bool(path) and not self.is_fullscreen())
         for action in self.needs_file:
             action.set_enabled(bool(path))
-        self.side_revealer.set_reveal_child(self.side_wanted and not self.is_fullscreen())
-        if self.side_wanted:
-            self._fill_details(path)
+        self._sync_panel()
 
-    def _fill_details(self, path):
-        child = self.details_grid.get_first_child()
-        while child:
-            self.details_grid.remove(child)
-            child = self.details_grid.get_first_child()
-        for label, value in (info.details(path, self.view.picture) if path else []):
-            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-            key = Gtk.Label(label=label, xalign=0)
-            key.add_css_class("dim-label")
-            key.add_css_class("lumi-key")
-            text = Gtk.Label(label=value, xalign=0, selectable=True, wrap=True, max_width_chars=22,
-                             width_chars=22, wrap_mode=Pango.WrapMode.WORD_CHAR)
-            text.set_can_focus(False)
-            row.append(key)
-            row.append(text)
-            self.details_grid.append(row)
+    def _sync_panel(self):
+        path = self.current()
+        panel = self.panel
+        self.side_revealer.set_reveal_child((self.show_info or self.show_edit) and not self.is_fullscreen())
+        panel.title.set_label("Edit" if self.show_edit else "Information")
+        panel.tools.set_visible(self.show_edit)
+        panel.footer.set_visible(self.show_edit)
+        panel.details.set_visible(self.show_info)
+        editable = self._editable()
+        panel.tools.set_sensitive(editable)
+        panel.footer.set_sensitive(editable and not self.saving)
+        changed = bool(path) and not edit.is_neutral(self.edits.get(path, edit.NEUTRAL))
+        panel.save_button.set_sensitive(changed)
+        panel.reset_button.set_sensitive(changed)
+        if self.show_info:
+            shown = self.original if self.original and self.original.path == path else None
+            if getattr(self, "_details_for", None) != (path, shown):
+                panel.fill_details(path, shown)
+                self._details_for = (path, shown)
 
-    def _toggle_side(self):
-        self.side_wanted = not self.side_wanted
-        self.side_action.set_state(GLib.Variant("b", self.side_wanted))
-        info.save_setting("sidebar", self.side_wanted)
+    def _set_info(self, on):
+        self.show_info = on
+        self.info_action.set_state(GLib.Variant("b", on))
+        info.save_setting("sidebar", on)
+        self._details_for = None
+        self._sync_panel()
+
+    def _set_edit(self, on):
+        self.show_edit = on
+        self.edit_action.set_state(GLib.Variant("b", on))
+        if not on:
+            self.crop_mode(False)
+        self._sync_panel()
+
+    # ---- editing
+    def _editable(self):
+        p = self.original
+        return bool(p and p.path == self.current() and not p.animation)
+
+    def _edit(self):
+        """The current picture's edit; a view that was turned with R becomes part of it."""
+        e = self.edits.setdefault(self.current(), edit.neutral())
+        while self.view.turns:
+            edit.rotate(e, 1)
+            self.view.turns = (self.view.turns - 1) % 4
+        return e
+
+    def _unsaved(self, path):
+        e = self.edits.get(path)
+        return bool(e) and not edit.is_neutral(e) and self.saved.get(path) != e
+
+    def _reset_tools(self):
+        self.comparing = self.cropping = False
+        self.view.set_crop(None)
+        self.panel.set_crop_state(False, fresh=True)
+        self.panel.load(self.edits.get(self.current(), edit.NEUTRAL))
+
+    def _changed(self):
+        self.refresh()
         self._sync()
+
+    def set_value(self, key, value):
+        if not self._editable():
+            return
+        e = self._edit()
+        e[key] = value
+        self._changed()
+
+    def turn(self, direction):
+        if self._editable():
+            edit.rotate(self._edit(), direction)
+            self._recrop()
+
+    def flip(self, horizontal):
+        if self._editable():
+            edit.flip(self._edit(), horizontal)
+            self.panel.load(self._edit())
+            self._recrop()
+
+    def _recrop(self):
+        if self.cropping:
+            e = self._edit()
+            self.view.set_crop(e["crop"] or [0.0, 0.0, 1.0, 1.0], self._lock())
+        self._changed()
+
+    def crop_mode(self, on):
+        on = on and self._editable()
+        if on == self.cropping:
+            self.panel.set_crop_state(on)
+            return
+        e = self._edit() if on else None
+        self.cropping = on
+        self.panel.set_crop_state(on)
+        if on:
+            self.view.turns = 0
+            self.view.set_crop(e["crop"] or [0.0, 0.0, 1.0, 1.0], self._lock())
+        else:
+            self.view.set_crop(None)
+        self._changed()
+
+    def _frame(self):
+        return edit.frame_size(self.original.width, self.original.height, self._edit())
+
+    def _ratio(self):
+        """Chosen width/height in pixels, or None for a free frame."""
+        name = self.panel.ratio_name()
+        if name == "Free":
+            return None
+        if name == "Original":
+            w, h = self._frame()
+            r = max(w, h) / min(w, h)
+        else:
+            a, b = name.split(":")
+            r = int(a) / int(b)
+        w, h = self._frame()
+        portrait = (h > w) != self.panel.swap.get_active()
+        return 1 / r if portrait else r
+
+    def _lock(self):
+        r = self._ratio()
+        if r is None:
+            return None
+        w, h = self._frame()
+        return r * h / w
+
+    def set_ratio(self):
+        """A shape was chosen: put the largest frame of it in the middle."""
+        if not self._editable():
+            return
+        r = self._ratio()
+        if r is None:
+            self.view.crop_lock = None
+            return
+        w, h = self._frame()
+        e = self._edit()
+        e["crop"] = model.centred_crop(r, w, h)
+        if not self.cropping:
+            self.crop_mode(True)
+        else:
+            self.view.set_crop(e["crop"], self._lock())
+            self._changed()
+
+    def _crop_dragged(self, _view):
+        rect = self.view.crop
+        whole = rect[2] > 0.999 and rect[3] > 0.999
+        self._edit()["crop"] = None if whole else list(rect)
+        self._sync()
+
+    def reset_edit(self):
+        if not self.current():
+            return
+        self.edits.pop(self.current(), None)
+        self.saved.pop(self.current(), None)
+        self._reset_tools()
+        self._changed()
+
+    def compare(self, on):
+        if self.comparing != on and self._editable() and not self.cropping:
+            self.comparing = on
+            self.refresh()
+
+    # ---- the preview, made on a worker thread; only the newest settings count
+    def refresh(self):
+        if not self._editable():
+            return
+        path, original = self.current(), self.original
+        e = self.edits.get(path, edit.NEUTRAL)
+        if self.comparing or (edit.is_neutral(e) and not self.cropping):
+            self.view.set_preview(path, original.texture, original.width, original.height)
+            return
+        if self.rendering:
+            self.dirty = True
+            return
+        self.rendering, self.dirty = True, False
+        self.worker.submit(self._render, path, original, dict(e), not self.cropping)
+
+    def _render(self, path, original, e, crop):
+        texture = None
+        try:
+            if not self.source or self.source[0] != path:
+                small = loading.pixels(path)
+                small.thumbnail((PREVIEW, PREVIEW))
+                self.source = (path, small)
+            texture = loading.texture_from_image(edit.render(self.source[1], e, crop))
+        except Exception as error:
+            print(f"lumi: preview failed: {error}")
+        GLib.idle_add(self._rendered, path, original, e, crop, texture)
+
+    def _rendered(self, path, original, e, crop, texture):
+        self.rendering = False
+        current = path == self.current() and self.original is original
+        if current and texture and not self.comparing and crop != self.cropping:
+            size = edit.output_size if crop else edit.frame_size
+            self.view.set_preview(path, texture, *size(original.width, original.height, e))
+            self._sync()
+        if self.dirty:
+            self.dirty = False
+            self.refresh()
+        return False
+
+    # ---- saving
+    def save_copy(self):
+        if self._editable() and not edit.is_neutral(self.edits.get(self.current(), edit.NEUTRAL)):
+            self._save(edit.copy_name(self.current()))
+
+    def save_as(self):
+        if not self._editable():
+            return
+        path = self.current()
+        dialog = Gtk.FileDialog(title="Save as", initial_name=os.path.basename(edit.copy_name(path)),
+                                initial_folder=Gio.File.new_for_path(os.path.dirname(path)))
+
+        def done(d, result):
+            try:
+                target = d.save_finish(result).get_path()
+            except GLib.Error:
+                return
+            if target and path == self.current():
+                self._save(target)
+        dialog.save(self, None, done)
+
+    def _save(self, target):
+        if self.saving:
+            return
+        path = self.current()
+        e = dict(self.edits.get(path, edit.NEUTRAL))
+        self.saving = True
+        self._sync_panel()
+        self.facts_label.set_label("Saving…")
+
+        def work():
+            error = None
+            try:
+                edit.save(loading.pixels(path), e, target, path)
+            except Exception as err:
+                error = str(err)
+            GLib.idle_add(self._saved, path, e, target, error)
+        self.worker.submit(work)
+
+    def _saved(self, path, e, target, error):
+        self.saving = False
+        if error:
+            self._alert("Could not save the picture", error)
+            self._sync()
+            return False
+        self.saved[path] = e
+        self.loader.forget(target)
+        if target == path:                      # written over the original: the file is the edit now
+            self.edits.pop(path, None)
+            self.source = None
+            self.index = -1
+            self.go(self.paths.index(path))
+            return False
+        self._add_file(target)
+        self._sync()
+        self.facts_label.set_label("Saved " + os.path.basename(target))
+        return False
+
+    def _add_file(self, target):
+        """Show a newly written picture in the strip when it belongs to this folder."""
+        here = self.current()
+        if not here or os.path.dirname(target) != os.path.dirname(here) or target in self.paths \
+                or not model.is_image(target):
+            return
+        names = [model.natural_key(os.path.basename(p)) for p in self.paths]
+        at = sum(1 for n in names if n < model.natural_key(os.path.basename(target)))
+        self.paths.insert(at, target)
+        self.index = self.paths.index(here)
+        self.store.insert(at, Item(target))
+
+    def _closing(self, *_):
+        unsaved = [p for p in self.edits if self._unsaved(p)]
+        if self.discard or not unsaved:
+            return False
+        dialog = Gtk.AlertDialog(message="Close without saving?",
+                                 detail=f"{len(unsaved)} picture(s) have changes that were not saved.",
+                                 buttons=["Cancel", "Discard changes"], cancel_button=0, default_button=0)
+
+        def answered(d, result):
+            try:
+                if d.choose_finish(result) == 1:
+                    self.discard = True
+                    self.close()
+            except GLib.Error:
+                pass
+        dialog.choose(self, None, answered)
+        return True
+
     def current(self):
         return self.paths[self.index] if 0 <= self.index < len(self.paths) else None
 
@@ -268,9 +545,16 @@ class Window(Gtk.ApplicationWindow):
         self.strip_action = Gio.SimpleAction.new_stateful("strip", None, GLib.Variant("b", self.strip_wanted))
         self.strip_action.connect("activate", lambda *_: self._toggle_strip())
         self.add_action(self.strip_action)
-        self.side_action = Gio.SimpleAction.new_stateful("sidebar", None, GLib.Variant("b", self.side_wanted))
-        self.side_action.connect("activate", lambda *_: self._toggle_side())
-        self.add_action(self.side_action)
+        def toggle(name, state, run):
+            a = Gio.SimpleAction.new_stateful(name, None, GLib.Variant("b", state))
+            a.connect("activate", lambda *_: run())
+            self.add_action(a)
+            return a
+
+        self.info_action = toggle("info", self.show_info, lambda: self._set_info(not self.show_info))
+        self.edit_action = toggle("edit", self.show_edit, lambda: self._set_edit(not self.show_edit))
+        action("edit-show", lambda: self._set_edit(True))       # plain menu entries, without a tick box
+        action("details-show", lambda: self._set_info(True))
         self.needs_file = [action("copy", self.copy_picture), action("folder", self.show_in_folder),
                            action("wallpaper", self.use_as_wallpaper),
                            action("trash", self.ask_trash)]
@@ -281,7 +565,8 @@ class Window(Gtk.ApplicationWindow):
                         (("Rotate the view", "rotate", "R"), ("Thumbnails", "strip", "T")),
                         (("Copy picture", "copy", "<Control>C"), ("Show in folder", "folder", None),
                          ("Set as wallpaper", "wallpaper", None)),
-                        (("Details panel", "sidebar", "I"), ("Move to Trash", "trash", "Delete"))):
+                        (("Edit picture", "edit-show", "E"), ("File details", "details-show", "I"),
+                         ("Move to Trash", "trash", "Delete"))):
             part = Gio.Menu()
             for label, name, accel in section:
                 item = Gio.MenuItem.new(label, "win." + name)
@@ -344,12 +629,15 @@ class Window(Gtk.ApplicationWindow):
             return
         i = self.paths.index(path)
         del self.paths[i]
+        self.edits.pop(path, None)
+        self.saved.pop(path, None)
         self.loader.forget(path)
         self.index = -1
         self.store.remove(i)
         if self.paths:
             self.go(min(i, len(self.paths) - 1))
         else:
+            self.original = None
             self.view.show_picture(None)
             self._say("No pictures left in this folder")
             self._sync()
@@ -423,6 +711,9 @@ class Window(Gtk.ApplicationWindow):
             if name in ("o", "O"):
                 self.choose()
                 return True
+            if name in ("s", "S"):
+                self.save_copy()
+                return True
             if name in ("c", "C"):
                 self.copy_picture()
                 return True
@@ -431,6 +722,16 @@ class Window(Gtk.ApplicationWindow):
                 return True
             return False
         view = self.view
+        focus = self.get_focus()
+        if focus and focus.is_ancestor(self.panel) and name in ("Left", "Right", "Up", "Down", "Home", "End",
+                                                               "Page_Up", "Page_Down", "space"):
+            return False                  # the arrows belong to the slider or list in use
+        if name in ("b", "B"):
+            self.compare(True)
+            return True
+        if name in ("Escape", "Return") and self.cropping:
+            self.crop_mode(False)
+            return True
         actions = {
             "Left": lambda: self.go(self.index - 1), "Right": lambda: self.go(self.index + 1),
             "Page_Up": lambda: self.go(self.index - 1), "Page_Down": lambda: self.go(self.index + 1),
@@ -440,7 +741,7 @@ class Window(Gtk.ApplicationWindow):
             "minus": lambda: view.zoom_by(0.8), "KP_Subtract": lambda: view.zoom_by(0.8),
             "0": view.fit_to_window, "1": lambda: view.zoom_to(1.0),
             "r": view.rotate, "f": self.toggle_fullscreen, "F11": self.toggle_fullscreen,
-            "t": self._toggle_strip, "i": self._toggle_side,
+            "t": self._toggle_strip, "i": lambda: self._set_info(not self.show_info), "e": lambda: self._set_edit(not self.show_edit),
             "Delete": lambda: self.current() and self.ask_trash(),
             "Menu": lambda: self.popup_menu(view.get_width() / 2, view.get_height() / 2),
             "Escape": lambda: self.unfullscreen() if self.is_fullscreen() else self.close(),

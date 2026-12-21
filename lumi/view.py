@@ -4,11 +4,27 @@ import math
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
 from .loader import texture_from
-from .model import MAX_ZOOM, MIN_ZOOM, clamp_offset, fit_zoom, zoom_at
+from .model import MAX_ZOOM, MIN_ZOOM, clamp_offset, fit_zoom, move_crop, zoom_at
+
+CROP_ROOM = 28          # space left around the picture so the crop handles can be reached
+
+
+def rgba(r, g, b, a):
+    c = Gdk.RGBA()
+    c.red, c.green, c.blue, c.alpha = r, g, b, a
+    return c
+
+
+class Shown:
+    """A preview: a small texture standing for a picture of width x height."""
+
+    def __init__(self, path, texture, width, height):
+        self.path, self.texture, self.width, self.height, self.animation = path, texture, width, height, None
 
 
 class ImageView(Gtk.Widget):
-    __gsignals__ = {"zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+    __gsignals__ = {"zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+                    "crop-changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
 
     def __init__(self):
         super().__init__(hexpand=True, vexpand=True, focusable=True)
@@ -16,6 +32,8 @@ class ImageView(Gtk.Widget):
         self.picture = self.texture = None
         self.turns = 0                 # quarter turns, view only
         self.fit = True
+        self.crop = self.crop_lock = None      # crop frame in fractions, and locked width/height of those
+        self._handle = None
         self.zoom = self.target = 1.0  # screen pixels per picture pixel
         self.ox = self.oy = 0.0        # picture middle minus view middle, in widget units
         self.pointer = (0.0, 0.0)
@@ -33,7 +51,7 @@ class ImageView(Gtk.Widget):
         drag = Gtk.GestureDrag()
         drag.connect("drag-begin", self._drag_begin)
         drag.connect("drag-update", self._drag_update)
-        drag.connect("drag-end", lambda *_: self.set_cursor(None))
+        drag.connect("drag-end", self._drag_end)
         self.add_controller(drag)
         click = Gtk.GestureClick()
         click.connect("pressed", self._pressed)
@@ -59,6 +77,31 @@ class ImageView(Gtk.Widget):
                 self._next_frame()
         self.queue_draw()
         self.emit("zoom-changed")
+
+    def set_preview(self, path, texture, width, height):
+        """Swap what is drawn, keeping zoom and position when the size is the same."""
+        same = self.picture and (self.picture.width, self.picture.height) == (width, height)
+        self._stop_animation()
+        self.picture = Shown(path, texture, width, height)
+        self.texture = texture
+        if not same:
+            self._stop_zoom()
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.zoom = self.target = self._fit_zoom()
+            self.emit("zoom-changed")
+        self.queue_draw()
+
+    def set_crop(self, rect, lock=None):
+        entering = self.crop is None
+        self.crop, self.crop_lock = (list(rect), lock) if rect else (None, None)
+        if self.picture and (entering if rect else not entering):
+            self._stop_zoom()
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.zoom = self.target = self._fit_zoom()
+            self.emit("zoom-changed")
+        self.queue_draw()
 
     def _next_frame(self):
         delay = self._anim_iter.get_delay_time()
@@ -89,7 +132,8 @@ class ImageView(Gtk.Widget):
     def _fit_zoom(self):
         w, h = self._size()
         u = self._unit()
-        return fit_zoom(w, h, self.get_width() / u, self.get_height() / u)
+        room = 2 * CROP_ROOM if self.crop else 0
+        return fit_zoom(w, h, (self.get_width() - room) / u, (self.get_height() - room) / u)
 
     def _clamp(self):
         w, h = self._size()
@@ -118,7 +162,7 @@ class ImageView(Gtk.Widget):
 
     # ---- zooming: the wheel sets a target, each frame moves part of the way there
     def zoom_to(self, zoom, at=None, fit=False, smooth=True):
-        if not self.picture:
+        if not self.picture or self.crop:
             return
         self.fit = fit
         self.target = self._fit_zoom() if fit else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
@@ -163,7 +207,7 @@ class ImageView(Gtk.Widget):
         self.emit("zoom-changed")
 
     def rotate(self):
-        if self.picture:
+        if self.picture and not self.crop:
             self.turns = (self.turns + 1) % 4
             self.ox = self.oy = 0.0
             self.fit_to_window()
@@ -191,6 +235,51 @@ class ImageView(Gtk.Widget):
             how = Gsk.ScalingFilter.LINEAR
         snapshot.append_scaled_texture(self.texture, how, Graphene.Rect().init(-w / 2, -h / 2, w, h))
         snapshot.restore()
+        if self.crop:
+            self._snapshot_crop(snapshot)
+
+    def _picture_box(self):
+        s = self.zoom * self._unit()
+        w, h = self._size()
+        return (self.get_width() / 2 + self.ox - w * s / 2, self.get_height() / 2 + self.oy - h * s / 2, w * s, h * s)
+
+    def _crop_box(self):
+        px, py, pw, ph = self._picture_box()
+        x, y, w, h = self.crop
+        return px + x * pw, py + y * ph, w * pw, h * ph
+
+    def _snapshot_crop(self, snapshot):
+        px, py, pw, ph = self._picture_box()
+        x, y, w, h = self._crop_box()
+
+        def box(colour, bx, by, bw, bh):
+            if bw > 0 and bh > 0:
+                snapshot.append_color(colour, Graphene.Rect().init(bx, by, bw, bh))
+
+        dim, white, faint = rgba(0, 0, 0, 0.55), rgba(1, 1, 1, 0.95), rgba(1, 1, 1, 0.35)
+        box(dim, px, py, pw, y - py)
+        box(dim, px, y + h, pw, py + ph - y - h)
+        box(dim, px, y, x - px, h)
+        box(dim, x + w, y, px + pw - x - w, h)
+        for i in (1, 2):                                  # thirds
+            box(faint, x + w * i / 3, y, 1, h)
+            box(faint, x, y + h * i / 3, w, 1)
+        for edge in ((x, y, w, 1.5), (x, y + h - 1.5, w, 1.5), (x, y, 1.5, h), (x + w - 1.5, y, 1.5, h)):
+            box(white, *edge)
+        n = min(18, w / 3, h / 3)
+        for cx, sx in ((x - 2, 1), (x + w + 2, -1)):      # corner grips
+            for cy, sy in ((y - 2, 1), (y + h + 2, -1)):
+                box(white, cx if sx > 0 else cx - n, cy if sy > 0 else cy - 4, n, 4)
+                box(white, cx if sx > 0 else cx - 4, cy if sy > 0 else cy - n, 4, n)
+
+    def _hit(self, px, py):
+        x, y, w, h = self._crop_box()
+        near = 16
+        if not (x - near <= px <= x + w + near and y - near <= py <= y + h + near):
+            return None
+        handle = ("l" if abs(px - x) <= near else "r" if abs(px - x - w) <= near else "") + \
+                 ("t" if abs(py - y) <= near else "b" if abs(py - y - h) <= near else "")
+        return handle or "move"
 
     # ---- pointer
     def _from_middle(self, x, y):
@@ -198,8 +287,15 @@ class ImageView(Gtk.Widget):
 
     def _motion(self, _c, x, y):
         self.pointer = (x, y)
+        if self.crop and self._handle is None:
+            names = {"l": "ew-resize", "r": "ew-resize", "t": "ns-resize", "b": "ns-resize", "lt": "nwse-resize",
+                     "rb": "nwse-resize", "rt": "nesw-resize", "lb": "nesw-resize", "move": "move"}
+            hit = self._hit(x, y)
+            self.set_cursor(Gdk.Cursor.new_from_name(names[hit]) if hit else None)
 
     def _scroll(self, ctl, dx, dy):
+        if self.crop:
+            return True
         state = ctl.get_current_event_state()
         smooth = ctl.get_unit() == Gdk.ScrollUnit.SURFACE
         if smooth and not state & Gdk.ModifierType.CONTROL_MASK:   # two fingers on a touchpad move the picture
@@ -212,25 +308,41 @@ class ImageView(Gtk.Widget):
         self.zoom_by(1.2 ** -step, self._from_middle(*self.pointer))
         return True
 
-    def _drag_begin(self, _g, _x, _y):
+    def _drag_begin(self, _g, x, y):
+        if self.crop:
+            self._handle, self._crop0 = self._hit(x, y), list(self.crop)
+            return
         self._drag0 = (self.ox, self.oy)
         if self.can_pan():
             self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
 
     def _drag_update(self, _g, dx, dy):
+        if self.crop:
+            if self._handle:
+                _x, _y, pw, ph = self._picture_box()
+                self.crop = move_crop(self._crop0, self._handle, dx / pw, dy / ph, self.crop_lock)
+                self.queue_draw()
+                self.emit("crop-changed")
+            return
         if self.picture:
             self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
             self._clamp()
             self.queue_draw()
 
+    def _drag_end(self, *_):
+        self._handle = None
+        self.set_cursor(None)
+
     def _pressed(self, _g, n, x, y):
         self.grab_focus()
-        if n == 2 and self.picture:
+        if n == 2 and self.picture and not self.crop:
             if self.fit:
                 self.zoom_to(1.0 if self.zoom < 0.999 else 2.0, self._from_middle(x, y))
             else:
                 self.fit_to_window()
 
     def _pinch(self, gesture, scale):
+        if self.crop:
+            return
         ok, x, y = gesture.get_bounding_box_center()
         self.zoom_to(self._pinch0 * scale, self._from_middle(x, y) if ok else None, smooth=False)

@@ -40,8 +40,8 @@ Section: graphics
 Priority: optional
 Architecture: all
 Installed-Size: $SIZE
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0 (>= 4.10), gir1.2-gdkpixbuf-2.0
-Recommends: webp-pixbuf-loader, heif-gdk-pixbuf, python3-pil
+Depends: python3 (>= 3.10), python3-gi, python3-numpy, python3-pil, gir1.2-gtk-4.0 (>= 4.10), gir1.2-gdkpixbuf-2.0
+Recommends: webp-pixbuf-loader, heif-gdk-pixbuf
 Maintainer: Lumi <noreply@example.invalid>
 Description: Smooth picture viewer for Linux Mint Cinnamon
  Zoom and pan drawn by the graphics card, a strip of small pictures, full screen.

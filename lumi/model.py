@@ -49,3 +49,43 @@ def zoom_at(offset, pointer, old, new):
     """New offset so that the point of the picture under `pointer` (measured from the view's middle)
     stays under it when the zoom goes from `old` to `new`."""
     return pointer - (pointer - offset) * (new / old)
+
+
+# ---- the crop frame, in fractions of the picture: [x, y, width, height]
+MIN_CROP = 0.04
+
+
+def centred_crop(ratio, width, height):
+    """The largest frame of `ratio` (width over height, in pixels) in the middle of a width x height picture."""
+    k = ratio * height / width                  # the same ratio in fraction units
+    w, h = (1.0, 1.0 / k) if k >= 1 else (k, 1.0)
+    return [(1 - w) / 2, (1 - h) / 2, w, h]
+
+
+def move_crop(rect, handle, dx, dy, k=None):
+    """Drag `handle` ('move', or a mix of l r t b) by dx, dy fractions. k locks width / height."""
+    x, y, w, h = rect
+    if handle == "move":
+        return [min(max(x + dx, 0.0), 1 - w), min(max(y + dy, 0.0), 1 - h), w, h]
+    left, top, right, bottom = x, y, x + w, y + h
+    if "l" in handle:
+        left = min(max(left + dx, 0.0), right - MIN_CROP)
+    if "r" in handle:
+        right = max(min(right + dx, 1.0), left + MIN_CROP)
+    if "t" in handle:
+        top = min(max(top + dy, 0.0), bottom - MIN_CROP)
+    if "b" in handle:
+        bottom = max(min(bottom + dy, 1.0), top + MIN_CROP)
+    w, h = right - left, bottom - top
+    if k:                                       # corners only: keep the shape, anchored at the other corner
+        if w / k > h:
+            h = w / k
+        else:
+            w = h * k
+        room_w = right if "l" in handle else 1 - left
+        room_h = bottom if "t" in handle else 1 - top
+        shrink = min(1.0, room_w / w, room_h / h)
+        w, h = w * shrink, h * shrink
+        left = right - w if "l" in handle else left
+        top = bottom - h if "t" in handle else top
+    return [left, top, w, h]

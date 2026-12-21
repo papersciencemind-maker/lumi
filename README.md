@@ -12,7 +12,11 @@ does the zooming and panning (GTK 4).
 | Rotate the view (the file is not changed) | R |
 | Show / hide the thumbnails | T, or the arrow at the bottom right |
 | Menu: fit, 100 %, copy, show in folder, set as wallpaper, details, Trash | right click |
-| Details panel / Move to Trash | I / Delete |
+| File details / Edit / Move to Trash | I / E / Delete |
 | Open | Ctrl+O, or drop a file on the window |
 
-Editing (crop, colours, markup) is not there yet.
+## Editing
+
+Press E (or the pencil). Light, colour, crop, straighten, turn and flip, shown as you drag. The file is
+never changed: **Save copy** (Ctrl+S) writes `name-edited.jpg` beside it. Hold **B** to see the original.
+Drawing on pictures is not there yet.

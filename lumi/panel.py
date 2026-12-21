@@ -1,0 +1,177 @@
+"""The panel on the right: the editing tools, with the file's details folded in."""
+from gi.repository import Gtk, Pango
+
+from . import edit, info
+
+RATIOS = ("Free", "Original", "1:1", "4:3", "3:2", "16:9", "5:4")
+
+
+def section(title, child):
+    heading = Gtk.Label(label=title, xalign=0)
+    heading.add_css_class("lumi-section")
+    return Gtk.Expander(label_widget=heading, expanded=True, child=child)
+
+
+def plain_button(text=None, icon=None, tip=None, clicked=None):
+    b = Gtk.Button(label=text, tooltip_text=tip) if text else Gtk.Button(icon_name=icon, tooltip_text=tip)
+    b.set_focus_on_click(False)
+    if clicked:
+        b.connect("clicked", lambda *_: clicked())
+    return b
+
+
+class Panel(Gtk.Box):
+    """`owner` is the window: it keeps the edit and draws the result."""
+
+    def __init__(self, owner):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, width_request=272)
+        self.add_css_class("lumi-side")
+        self.owner = owner
+        self.loading = False
+        self.sliders = {}
+
+        head = Gtk.Box(spacing=8, margin_top=10, margin_bottom=6, margin_start=14, margin_end=12)
+        self.title = Gtk.Label(xalign=0, hexpand=True)
+        self.title.add_css_class("lumi-title")
+        self.info_button = Gtk.ToggleButton(label="?", tooltip_text="File details (I)", action_name="win.info")
+        self.info_button.add_css_class("lumi-round")
+        self.info_button.set_focus_on_click(False)
+        head.append(self.title)
+        head.append(self.info_button)
+        self.append(head)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=2, margin_bottom=14,
+                       margin_start=14, margin_end=14)
+        self.details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        body.append(self.details)
+        self.tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.append(self.tools)
+        for title, keys in (("Light", edit.LIGHT), ("Colour", edit.COLOUR)):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=8)
+            for key, label in keys:
+                box.append(self._slider(key, label, -100, 100, 1))
+            self.tools.append(section(title, box))
+        self.tools.append(section("Crop and turn", self._geometry()))
+        scroller = Gtk.ScrolledWindow(child=body, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.append(scroller)
+
+        self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=12,
+                              margin_start=14, margin_end=14)
+        row = Gtk.Box(spacing=8, homogeneous=True)
+        compare = plain_button("Hold: original", tip="Hold to see the picture as it was (B)")
+        press = Gtk.GestureClick()
+        press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        press.connect("pressed", lambda *_: owner.compare(True))
+        press.connect("released", lambda *_: owner.compare(False))
+        press.connect("cancel", lambda *_: owner.compare(False))
+        compare.add_controller(press)
+        self.reset_button = plain_button("Reset", tip="Undo all changes to this picture", clicked=owner.reset_edit)
+        row.append(compare)
+        row.append(self.reset_button)
+        row2 = Gtk.Box(spacing=8, homogeneous=True)
+        self.save_button = plain_button("Save copy", tip="Save next to the original (Ctrl+S)", clicked=owner.save_copy)
+        self.save_button.add_css_class("suggested-action")
+        self.save_as_button = plain_button("Save as…", clicked=owner.save_as)
+        row2.append(self.save_button)
+        row2.append(self.save_as_button)
+        self.footer.append(row)
+        self.footer.append(row2)
+        self.append(self.footer)
+
+    def _slider(self, key, label, low, high, step):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        top = Gtk.Box()
+        name = Gtk.Label(label=label, xalign=0, hexpand=True)
+        value = Gtk.Label(label="0", xalign=1)
+        value.add_css_class("dim-label")
+        value.add_css_class("numeric")
+        top.append(name)
+        top.append(value)
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, step)
+        scale.set_draw_value(False)
+        scale.set_has_origin(False)
+        scale.set_value(0)
+        scale.add_css_class("lumi-scale")
+
+        def changed(*_):
+            v = round(scale.get_value(), 1)
+            v = int(v) if key != "angle" else v
+            value.set_label(f"{v:+}°" if key == "angle" and v else f"{v:+}" if v else "0")
+            if not self.loading:
+                self.owner.set_value(key, v)
+        scale.connect("value-changed", changed)
+        twice = Gtk.GestureClick()                       # double-click the name: back to zero
+        twice.connect("pressed", lambda _g, n, *_: n == 2 and scale.set_value(0))
+        top.add_controller(twice)
+        top.set_tooltip_text("Double-click the name to reset")
+        box.append(top)
+        box.append(scale)
+        self.sliders[key] = scale
+        return box
+
+    def _geometry(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        turns = Gtk.Box(spacing=6, homogeneous=True)
+        turns.append(plain_button(icon="object-rotate-left-symbolic", tip="Turn left",
+                                  clicked=lambda: self.owner.turn(-1)))
+        turns.append(plain_button(icon="object-rotate-right-symbolic", tip="Turn right",
+                                  clicked=lambda: self.owner.turn(1)))
+        turns.append(plain_button(icon="object-flip-horizontal-symbolic", tip="Flip left ↔ right",
+                                  clicked=lambda: self.owner.flip(True)))
+        turns.append(plain_button(icon="object-flip-vertical-symbolic", tip="Flip top ↔ bottom",
+                                  clicked=lambda: self.owner.flip(False)))
+        box.append(turns)
+        box.append(self._slider("angle", "Straighten", -45, 45, 0.5))
+        row = Gtk.Box(spacing=6)
+        self.ratio = Gtk.DropDown.new_from_strings(list(RATIOS))
+        self.ratio.set_hexpand(True)
+        self.ratio.connect("notify::selected", lambda *_: self.loading or self.owner.set_ratio())
+        self.swap = Gtk.ToggleButton(icon_name="object-rotate-right-symbolic", tooltip_text="Portrait / landscape")
+        self.swap.set_icon_name("view-refresh-symbolic")
+        self.swap.set_focus_on_click(False)
+        self.swap.connect("toggled", lambda *_: self.loading or self.owner.set_ratio())
+        row.append(self.ratio)
+        row.append(self.swap)
+        box.append(row)
+        self.crop_button = Gtk.ToggleButton(label="Crop")
+        self.crop_button.set_focus_on_click(False)
+        self.crop_button.connect("toggled", lambda b: self.loading or self.owner.crop_mode(b.get_active()))
+        box.append(self.crop_button)
+        return box
+
+    # ---- called by the window
+    def ratio_name(self):
+        return RATIOS[self.ratio.get_selected()]
+
+    def load(self, values):
+        """Show the settings of the picture now on screen."""
+        self.loading = True
+        for key, scale in self.sliders.items():
+            scale.set_value(values[key])
+        self.loading = False
+
+    def set_crop_state(self, on, fresh=False):
+        self.loading = True
+        self.crop_button.set_active(on)
+        self.crop_button.set_label("Done cropping" if on else "Crop")
+        if fresh:
+            self.ratio.set_selected(0)
+            self.swap.set_active(False)
+        self.loading = False
+
+    def fill_details(self, path, picture):
+        child = self.details.get_first_child()
+        while child:
+            self.details.remove(child)
+            child = self.details.get_first_child()
+        for label, value in (info.details(path, picture) if path else []):
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            key = Gtk.Label(label=label, xalign=0)
+            key.add_css_class("dim-label")
+            key.add_css_class("lumi-key")
+            text = Gtk.Label(label=value, xalign=0, selectable=True, wrap=True, max_width_chars=22,
+                             width_chars=22, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            text.set_can_focus(False)
+            row.append(key)
+            row.append(text)
+            self.details.append(row)
