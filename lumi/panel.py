@@ -3,14 +3,10 @@ from gi.repository import Gdk, Gtk, Pango
 
 from . import edit, info
 from .graphs import Curve, Histogram
+from .markpanel import MarkPanel
+from .panel_parts import section
 
 RATIOS = ("Free", "Original", "1:1", "4:3", "3:2", "16:9", "5:4")
-
-
-def section(title, child):
-    heading = Gtk.Label(label=title, xalign=0)
-    heading.add_css_class("lumi-section")
-    return Gtk.Expander(label_widget=heading, expanded=True, child=child)
 
 
 def plain_button(text=None, icon=None, tip=None, clicked=None):
@@ -43,6 +39,8 @@ class Panel(Gtk.Box):
         body.append(self.details)
         self.tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         body.append(self.tools)
+        self.marks = MarkPanel(owner)
+        body.append(self.marks)
         self.advanced = Gtk.CheckButton(label="Advanced editing", active=bool(info.load_settings().get("advanced")))
         self.advanced.set_focus_on_click(False)
         self.advanced.connect("toggled", self._advanced_toggled)
@@ -70,7 +68,7 @@ class Panel(Gtk.Box):
         self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=12,
                               margin_start=14, margin_end=14)
         self.footer.add_css_class("lumi-foot")
-        row = Gtk.Box(spacing=8, homogeneous=True)
+        row = self.compare_row = Gtk.Box(spacing=8, homogeneous=True)
         compare = plain_button("Hold: original", tip="Hold to see the picture as it was (B)")
         press = Gtk.GestureClick()
         press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)

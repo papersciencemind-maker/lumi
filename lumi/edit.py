@@ -11,6 +11,8 @@ import os
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
+from . import markup
+
 LIGHT = (("exposure", "Exposure"), ("contrast", "Contrast"), ("highlights", "Highlights"), ("shadows", "Shadows"),
          ("whites", "Whites"), ("blacks", "Blacks"))
 COLOUR = (("temperature", "Temperature"), ("tint", "Tint"), ("vibrance", "Vibrance"), ("saturation", "Saturation"))
@@ -22,7 +24,8 @@ STRAIGHT = ((0.0, 0.0), (1.0, 1.0))
 BANDS = (("red", 0, "#e5484d"), ("orange", 30, "#f08c2e"), ("yellow", 60, "#e6c229"), ("green", 120, "#3fae5a"),
          ("aqua", 180, "#2bb8c4"), ("blue", 240, "#3b6fe0"), ("purple", 275, "#8a5bd6"), ("magenta", 315, "#d6499c"))
 NEUTRAL = dict({k: 0 for k, _ in LIGHT + COLOUR + EFFECTS}, quarter=0, flip_h=False, flip_v=False, angle=0.0, crop=None,
-               curve={}, hsl={})                # curve: {channel: points}, hsl: {band: (hue, sat, lum)}
+               curve={}, hsl={},                # curve: {channel: points}, hsl: {band: (hue, sat, lum)}
+               layers=(), backdrop=None)        # what is drawn on top and around: see markup.py
 FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".png": "PNG", ".webp": "WEBP",
            ".tif": "TIFF", ".tiff": "TIFF", ".bmp": "BMP"}
 
@@ -33,6 +36,11 @@ def neutral():
 
 def is_neutral(e):
     return e == NEUTRAL
+
+
+def plain_pixels(e):
+    """True when the picture itself is untouched (there may still be drawings on it)."""
+    return dict(e, layers=(), backdrop=None) == NEUTRAL
 
 
 # ---- geometry
@@ -334,6 +342,10 @@ def save(im, e, target, original=None):
         raise ValueError("Use a name ending in .jpg, .png, .webp, .tif or .bmp")
     kind = FORMATS[ext]
     out = render(im, e)
+    if e["layers"] or e["backdrop"]:
+        out = markup.compose(out, e["layers"], e["backdrop"])
+        if im.mode != "RGBA" or e["backdrop"]:
+            out = out.convert("RGB")
     options = {}
     try:
         with Image.open(original) as src:
@@ -365,8 +377,10 @@ def save(im, e, target, original=None):
 
 
 # ---- turning and flipping what is on screen (flips happen first in the pipeline, hence the swaps)
-def rotate(e, direction):
-    """direction 1 = clockwise, -1 = the other way. A crop frame turns with the picture."""
+def rotate(e, direction, size=None):
+    """direction 1 = clockwise, -1 = the other way. A crop frame and drawings turn with the picture.
+    size: the finished picture's (width, height) before turning, to keep drawings the same thickness."""
+    e["layers"] = markup.mapped(e["layers"], (lambda x, y: (1 - y, x)) if direction > 0 else (lambda x, y: (y, 1 - x)))
     e["quarter"] = (e["quarter"] + direction) % 4
     if e["crop"]:
         x, y, w, h = e["crop"]
@@ -374,9 +388,20 @@ def rotate(e, direction):
 
 
 def flip(e, horizontal):
+    e["layers"] = markup.mapped(e["layers"], (lambda x, y: (1 - x, y)) if horizontal else (lambda x, y: (x, 1 - y)))
     key = "flip_h" if horizontal != bool(e["quarter"] % 2) else "flip_v"
     e[key] = not e[key]
     e["angle"] = -e["angle"]
     if e["crop"]:
         x, y, w, h = e["crop"]
         e["crop"] = [1 - x - w, y, w, h] if horizontal else [x, 1 - y - h, w, h]
+
+
+def set_crop(e, rect):
+    """Change the crop frame; drawings stay on the same spot of the photograph."""
+    ox, oy, ow, oh = e["crop"] or (0.0, 0.0, 1.0, 1.0)
+    nx, ny, nw, nh = rect or (0.0, 0.0, 1.0, 1.0)
+    if e["layers"]:
+        grow = max(ow, oh) / max(nw, nh)
+        e["layers"] = markup.mapped(e["layers"], lambda x, y: ((ox + x * ow - nx) / nw, (oy + y * oh - ny) / nh), grow)
+    e["crop"] = list(rect) if rect else None

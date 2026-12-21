@@ -1,8 +1,11 @@
 """The picture itself. The graphics card does the scaling: the widget only says where the texture goes."""
 import math
 
+import cairo
+
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
+from . import markup
 from .loader import texture_from
 from .model import MAX_ZOOM, MIN_ZOOM, clamp_offset, fit_zoom, move_crop, zoom_at
 
@@ -25,7 +28,10 @@ class Shown:
 class ImageView(Gtk.Widget):
     __gsignals__ = {"zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
                     "crop-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
-                    "moved": (GObject.SignalFlags.RUN_FIRST, None, ())}     # another part is on screen now
+                    "moved": (GObject.SignalFlags.RUN_FIRST, None, ()),     # another part is on screen now
+                    "drawn": (GObject.SignalFlags.RUN_FIRST, None, ()),     # the user changed the layers
+                    "picked": (GObject.SignalFlags.RUN_FIRST, None, ()),    # another layer is selected
+                    "text-wanted": (GObject.SignalFlags.RUN_FIRST, None, (float, float, int))}
 
     def __init__(self):
         super().__init__(hexpand=True, vexpand=True, focusable=True)
@@ -33,6 +39,13 @@ class ImageView(Gtk.Widget):
         self.picture = self.texture = None
         self.detail = None             # (texture, x0, y0, x1, y1): a sharp part laid over a small preview
         self.anchor_from = (1.0, 0.0, 0.0)     # zoom and offset when the current zooming began
+        self.layers, self.backdrop = (), None  # drawings on the picture and around it
+        self.hide_markup = False
+        self.tool = None                       # None: not marking up
+        self.style = {}                        # colour, sizes... for what is drawn next
+        self.selected = None
+        self._mode = None                      # what the current drag does while marking up
+        self._frame_texture = (None, None)
         self._no_drag = False
         self.twin = None               # a view that shows the original beside this one
         self.lead = None               # set on that twin: it follows the zoom and position of this one
@@ -59,6 +72,10 @@ class ImageView(Gtk.Widget):
         drag.connect("drag-update", self._drag_update)
         drag.connect("drag-end", self._drag_end)
         self.add_controller(drag)
+        middle = Gtk.GestureDrag(button=2)          # the middle button moves the picture while drawing
+        middle.connect("drag-begin", lambda *_: setattr(self, "_pan0", (self.ox, self.oy)))
+        middle.connect("drag-update", lambda _g, dx, dy: self._pan_to(self._pan0[0] + dx, self._pan0[1] + dy))
+        self.add_controller(middle)
         click = Gtk.GestureClick()
         click.connect("pressed", self._pressed)
         self.add_controller(click)
@@ -85,6 +102,7 @@ class ImageView(Gtk.Widget):
         self.picture = picture
         self.texture = picture.texture if picture else None
         self.detail = None
+        self.layers, self.backdrop, self.selected, self._mode = (), None, None, None
         self.turns = 0
         self.ox = self.oy = 0.0
         self.fit = True
@@ -146,7 +164,15 @@ class ImageView(Gtk.Widget):
     def _unit(self):
         return 1.0 / max(1, self.get_scale_factor())   # widget units per screen pixel
 
+    def _frame(self):
+        return self.backdrop if self.backdrop and not self.crop and not self.hide_markup else None
+
     def _size(self):
+        """Everything that is shown (backdrop included), in picture pixels, as it is turned."""
+        w, h = markup.canvas(self.picture.width, self.picture.height, self._frame())[:2]
+        return (h, w) if self.turns % 2 else (w, h)
+
+    def _picture_size(self):
         w, h = self.picture.width, self.picture.height
         return (h, w) if self.turns % 2 else (w, h)
 
@@ -254,7 +280,7 @@ class ImageView(Gtk.Widget):
         s = self.zoom * self._unit()
         w, h = self.picture.width * s, self.picture.height * s
         u = self._unit()
-        sw, sh = self._size()
+        sw, sh = self._picture_size()
         # keep the picture's edge on a whole screen pixel, so that 100 % is sharp
         left = round((self.get_width() / 2 + self.ox - sw * s / 2) / u) * u
         top = round((self.get_height() / 2 + self.oy - sh * s / 2) / u) * u
@@ -268,20 +294,250 @@ class ImageView(Gtk.Widget):
             if ratio < 0.7:
                 return Gsk.ScalingFilter.TRILINEAR    # mipmaps: no shimmer when small
             return Gsk.ScalingFilter.LINEAR
-        snapshot.append_scaled_texture(self.texture, how(self.texture.get_width(), w),
-                                       Graphene.Rect().init(-w / 2, -h / 2, w, h))
-        if self.detail:
-            texture, x0, y0, x1, y1 = self.detail
-            snapshot.append_scaled_texture(texture, how(texture.get_width(), w * (x1 - x0)),
-                                           Graphene.Rect().init(-w / 2 + x0 * w, -h / 2 + y0 * h,
-                                                                (x1 - x0) * w, (y1 - y0) * h))
+        def picture():
+            snapshot.append_scaled_texture(self.texture, how(self.texture.get_width(), w),
+                                           Graphene.Rect().init(-w / 2, -h / 2, w, h))
+            if self.detail:
+                texture, x0, y0, x1, y1 = self.detail
+                snapshot.append_scaled_texture(texture, how(texture.get_width(), w * (x1 - x0)),
+                                               Graphene.Rect().init(-w / 2 + x0 * w, -h / 2 + y0 * h,
+                                                                    (x1 - x0) * w, (y1 - y0) * h))
+        frame = self._frame()
+        if frame:
+            self._snapshot_frame(snapshot, frame, s)
+            clip = Gsk.RoundedRect()
+            clip.init_from_rect(Graphene.Rect().init(-w / 2, -h / 2, w, h), frame["radius"] * max(w, h))
+            snapshot.push_rounded_clip(clip)
+            picture()
+            snapshot.pop()
+        else:
+            picture()
+        if not self.crop and not self.hide_markup and (self.layers or self.selected is not None):
+            self._snapshot_layers(snapshot, picture, s, left + sw * s / 2, top + sh * s / 2)
         snapshot.restore()
         if self.crop:
             self._snapshot_crop(snapshot)
 
+    def _snapshot_frame(self, snapshot, frame, s):
+        """Backdrop and shadow, painted once into a texture and reused while nothing about them changes."""
+        width, height = self.picture.width, self.picture.height
+        cw, ch, x, y = markup.canvas(width, height, frame)
+        key = (tuple(sorted(frame.items())), width, height)
+        if self._frame_texture[0] != key:
+            k = min(1.0, 1600 / max(cw, ch))
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, round(cw * k)), max(1, round(ch * k)))
+            cr = cairo.Context(surf)
+            cr.scale(k, k)
+            cr.translate(x, y)
+            markup.paint_frame(cr, width, height, frame)
+            surf.flush()
+            self._frame_texture = (key, Gdk.MemoryTexture.new(
+                surf.get_width(), surf.get_height(), Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
+                GLib.Bytes.new(bytes(surf.get_data())), surf.get_stride()))
+        snapshot.append_texture(self._frame_texture[1],
+                                Graphene.Rect().init(-width * s / 2 - x * s, -height * s / 2 - y * s, cw * s, ch * s))
+
+    def _snapshot_layers(self, snapshot, picture, s, middle_x, middle_y):
+        width, height = self.picture.width, self.picture.height
+        # only what is on screen gets a drawing surface, however far the picture is zoomed in
+        a, b = -middle_x, -middle_y
+        c, d = a + self.get_width(), b + self.get_height()
+        for _ in range(self.turns % 4):                  # undo the view's quarter turns
+            a, b, c, d = b, -c, d, -a
+        area = Graphene.Rect().init(a, b, max(1, c - a), max(1, d - b))
+
+        def paint(layers, selected=None):
+            cr = snapshot.append_cairo(area)
+            cr.translate(-width * s / 2, -height * s / 2)
+            cr.scale(s, s)
+            for layer in layers:
+                markup.paint_layer(cr, layer, width, height)
+            if selected:
+                self._paint_selection(cr, selected, s)
+
+        waiting = []
+        for layer in self.layers:
+            if layer.get("hidden"):
+                continue
+            if layer["kind"] != "blur":
+                waiting.append(layer)
+                continue
+            if waiting:
+                paint(waiting)
+                waiting = []
+            (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
+            if bw * s >= 1 and bh * s >= 1:
+                snapshot.push_clip(Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
+                snapshot.push_blur(2 * radius * s)       # GSK's radius is twice the Gaussian's
+                picture()
+                snapshot.pop()
+                snapshot.pop()
+        chosen = None
+        if self.tool == "select" and self.selected is not None and self.selected < len(self.layers):
+            chosen = self.layers[self.selected]
+        if waiting or chosen:
+            paint(waiting, chosen)
+
+    def _paint_selection(self, cr, layer, s):
+        width, height = self.picture.width, self.picture.height
+        x0, y0, x1, y1 = markup.box(layer, width, height)
+        cr.set_line_width(1.5 / s)
+        for colour, offset in (((1, 1, 1), 0), ((0.04, 0.52, 1.0), 5 / s)):
+            cr.set_source_rgb(*colour)
+            cr.set_dash([5 / s], offset)
+            cr.rectangle(x0, y0, x1 - x0, y1 - y0)
+            cr.stroke()
+        cr.set_dash([])
+        for x, y in markup.handles(layer, width, height).values():
+            cr.arc(x, y, 6 / s, 0, 2 * math.pi)
+            cr.set_source_rgb(1, 1, 1)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.04, 0.52, 1.0)
+            cr.stroke()
+
+    # ---- marking up with the pointer
+    def set_markup(self, layers, backdrop):
+        resized = (self.backdrop is None) != (backdrop is None) or \
+            (backdrop and self.backdrop and (backdrop["pad"], backdrop["ratio"]) !=
+             (self.backdrop["pad"], self.backdrop["ratio"]))
+        self.layers, self.backdrop = tuple(layers), backdrop
+        if self.selected is not None and self.selected >= len(self.layers):
+            self.selected = None
+        if resized and self.picture and not self.crop:
+            self._stop_zoom()
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.zoom = self.target = self._fit_zoom()
+            self.emit("zoom-changed")
+            self.emit("moved")
+        self._redraw()
+
+    def set_tool(self, tool):
+        self.tool = tool
+        self._mode = None
+        if tool != "select":
+            self.selected = None
+        self.set_cursor(Gdk.Cursor.new_from_name("crosshair") if tool not in (None, "select", "background") else None)
+        self._redraw()
+        self.emit("picked")
+
+    def select(self, index):
+        self.selected = index
+        self._redraw()
+        self.emit("picked")
+
+    def _to_picture(self, x, y):
+        """Widget point -> picture pixel (drawing happens with the view unturned)."""
+        px, py, pw, ph = self._picture_box()
+        return (x - px) / pw * self.picture.width, (y - py) / ph * self.picture.height
+
+    def _new_layer(self, kind, fx, fy):
+        st = self.style
+        layer = {"kind": kind, "pts": ((fx, fy),), "color": st.get("color", markup.PALETTE[0])}
+        if kind in markup.STROKES + markup.ENDS + markup.BOXES:
+            layer["pts"] = ((fx, fy), (fx, fy)) if kind not in markup.STROKES else ((fx, fy),)
+            layer["width"] = st.get("width", 0.006) * (4 if kind == "highlight" else 1)
+            layer["fill"] = st.get("fill", False)
+            if kind == "blur":
+                layer["strength"] = st.get("strength", 0.012)
+                layer["width"] = 0
+        elif kind == "number":
+            layer["size"] = st.get("number_size", 0.05)
+            layer["number"] = 1 + max([l.get("number", 0) for l in self.layers if l["kind"] == "number"], default=0)
+        elif kind == "sticker":
+            layer["size"] = st.get("sticker_size", 0.14)
+            layer.update(st.get("sticker") or {"emoji": markup.STICKERS[0]})
+        return layer
+
+    def _mark_begin(self, x, y):
+        self._mode = None
+        self._before = self.layers
+        self._at = (x, y)
+        if not self.picture:
+            return
+        width, height = self.picture.width, self.picture.height
+        px, py = self._to_picture(x, y)
+        near = 9 / max(1e-6, self.zoom * self._unit())
+        tool = self.tool
+        if tool == "select":
+            if self.selected is not None and self.selected < len(self.layers):
+                for name, (hx, hy) in markup.handles(self.layers[self.selected], width, height).items():
+                    if math.hypot(px - hx, py - hy) <= near * 1.4:
+                        self._mode, self._handle_name = "shape", name
+                        return
+            index = markup.hit(self.layers, px, py, width, height, near)
+            self.select(index)
+            if index is None:
+                self._mode, self._pan0 = "pan", (self.ox, self.oy)
+            else:
+                self._mode, self._from = "move", self.layers[index]
+        elif tool == "background" or tool is None:
+            self._mode, self._pan0 = "pan", (self.ox, self.oy)
+        elif tool == "text":
+            index = markup.hit(self.layers, px, py, width, height, near)
+            if index is not None and self.layers[index]["kind"] == "text":
+                self.emit("text-wanted", *self.layers[index]["pts"][0], index)
+            else:
+                self.emit("text-wanted", px / width, py / height, -1)
+        else:
+            layer = self._new_layer(tool, px / width, py / height)
+            self.layers = self.layers + (layer,)
+            self._mode = "place" if tool in ("sticker", "number") else "draw"
+            self._redraw()
+
+    def _mark_update(self, dx, dy):
+        if not self._mode:
+            return
+        if self._mode == "pan":
+            self._pan_to(self._pan0[0] + dx, self._pan0[1] + dy)
+            return
+        width, height = self.picture.width, self.picture.height
+        px, py = self._to_picture(self._at[0] + dx, self._at[1] + dy)
+        layers = list(self.layers)
+        if self._mode == "move":
+            sx, sy = self._to_picture(*self._at)
+            layers[self.selected] = markup.moved(self._from, (px - sx) / width, (py - sy) / height)
+        elif self._mode == "shape":
+            layers[self.selected] = markup.reshaped(self._before[self.selected], self._handle_name, px, py,
+                                                    width, height)
+        else:
+            layer, point = layers[-1], (px / width, py / height)
+            if self._mode == "place":
+                layers[-1] = dict(layer, pts=(point,))
+            elif layer["kind"] in markup.STROKES:
+                lx, ly = layer["pts"][-1]
+                if math.hypot((point[0] - lx) * width, (point[1] - ly) * height) * self.zoom * self._unit() >= 2:
+                    layers[-1] = dict(layer, pts=layer["pts"] + (point,))
+            else:
+                layers[-1] = dict(layer, pts=(layer["pts"][0], point))
+        self.layers = tuple(layers)
+        self._redraw()
+
+    def _mark_end(self):
+        mode, self._mode = self._mode, None
+        if mode in (None, "pan"):
+            return
+        if mode == "draw":
+            layer = self.layers[-1]
+            x0, y0, x1, y1 = markup.box(dict(layer, width=0), self.picture.width, self.picture.height)
+            if max(x1 - x0, y1 - y0) * self.zoom * self._unit() < 4:      # a click, not a shape
+                self.layers = self._before
+                self._redraw()
+                return
+        if self.layers != self._before:
+            self.emit("drawn")
+            if mode == "place" and self.layers[-1]["kind"] == "sticker":
+                self.emit("picked")
+
+    def _pan_to(self, ox, oy):
+        self.ox, self.oy = ox, oy
+        self._clamp()
+        self._redraw()
+        self.emit("moved")
+
     def _picture_box(self):
         s = self.zoom * self._unit()
-        w, h = self._size()
+        w, h = self._picture_size()
         return (self.get_width() / 2 + self.ox - w * s / 2, self.get_height() / 2 + self.oy - h * s / 2, w * s, h * s)
 
     def _crop_box(self):
@@ -354,6 +610,9 @@ class ImageView(Gtk.Widget):
         if self.crop:
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return
+        if self.tool:
+            self._mark_begin(x, y)
+            return
         self._drag0 = (self.ox, self.oy)
         if self.can_pan():
             self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
@@ -366,6 +625,9 @@ class ImageView(Gtk.Widget):
                 self._redraw()
                 self.emit("crop-changed")
             return
+        if self.tool:
+            self._mark_update(dx, dy)
+            return
         # a hand that trembles during a double-click must not drag the picture back to where it was
         if self.picture and not self._no_drag and not self._tick and abs(dx) + abs(dy) > 3:
             self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
@@ -374,6 +636,10 @@ class ImageView(Gtk.Widget):
             self.emit("moved")
 
     def _drag_end(self, *_):
+        if self.tool and not self.crop:
+            self._mark_end()
+            self._no_drag = False
+            return
         self._handle = None
         self._no_drag = False
         self.set_cursor(None)
@@ -382,7 +648,10 @@ class ImageView(Gtk.Widget):
         self.grab_focus()
         if n >= 2:
             self._no_drag = True
-        if n == 2 and self.picture and not self.crop:
+        if n == 2 and self.tool == "select" and self.selected is not None and \
+                self.layers[self.selected]["kind"] == "text":
+            self.emit("text-wanted", *self.layers[self.selected]["pts"][0], self.selected)
+        if n == 2 and self.picture and not self.crop and not self.tool:
             if self.fit:
                 self.zoom_to(1.0 if self.zoom < 0.999 else 2.0, self._from_middle(x, y))
             else:

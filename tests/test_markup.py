@@ -1,0 +1,82 @@
+import os
+import tempfile
+import unittest
+
+import numpy as np
+from PIL import Image
+
+from lumi import edit, markup
+
+RED = {"kind": "rect", "pts": ((0.25, 0.25), (0.75, 0.75)), "color": "#ff0000", "width": 0.02, "fill": True}
+
+
+class MarkupTest(unittest.TestCase):
+    def setUp(self):
+        self.im = Image.new("RGB", (200, 100), (40, 80, 120))
+
+    def made(self, *layers, **kw):
+        return dict(edit.neutral(), layers=layers, **kw)
+
+    def test_shape_is_painted_over_the_picture_only_there(self):
+        out = markup.compose(self.im, (RED,), None)
+        self.assertEqual(out.getpixel((100, 50))[:3], (255, 0, 0))
+        self.assertEqual(out.getpixel((5, 5))[:3], (40, 80, 120))
+        hidden = markup.compose(self.im, (dict(RED, hidden=True),), None)
+        self.assertEqual(hidden.getpixel((100, 50))[:3], (40, 80, 120))
+
+    def test_blur_softens_its_box(self):
+        stripes = Image.fromarray(np.tile(np.array([0, 255], np.uint8).repeat(2), (100, 50))[..., None].repeat(3, 2))
+        out = markup.compose(stripes, ({"kind": "blur", "pts": ((0, 0), (0.5, 1)), "strength": 0.05},), None)
+        a = np.asarray(out)[..., 0]
+        self.assertLess(a[20:80, 20:80].std(), 20)
+        self.assertGreater(a[20:80, 120:180].std(), 100)
+
+    def test_backdrop_makes_room_around(self):
+        back = dict(markup.NEW_BACKDROP, bg="white", pad=0.1, shadow=0, radius=0.0, ratio="1:1")
+        out = markup.compose(self.im, (), back)
+        self.assertEqual(out.size, (240, 240))
+        self.assertEqual(out.getpixel((2, 2))[:3], (255, 255, 255))
+        self.assertEqual(out.getpixel((120, 120))[:3], (40, 80, 120))
+
+    def test_every_kind_can_be_painted_and_found(self):
+        layers = [{"kind": k, "pts": ((0.2, 0.3), (0.6, 0.7)), "color": "#0a84ff", "width": 0.02}
+                  for k in ("pen", "highlight", "line", "arrow", "rect", "ellipse")]
+        layers += [{"kind": "text", "pts": ((0.2, 0.3),), "color": "#ffffff", "size": 0.1, "text": "Chào", "fill": f}
+                   for f in (False, True)]
+        layers += [{"kind": "number", "pts": ((0.5, 0.5),), "color": "#ffcc00", "size": 0.1, "number": 3},
+                   {"kind": "sticker", "pts": ((0.5, 0.5),), "size": 0.2, "emoji": "⭐"}]
+        for layer in layers:
+            out = markup.compose(self.im, (layer,), None)
+            self.assertNotEqual(out.convert("RGB").tobytes(), self.im.tobytes(), layer["kind"])
+            x0, y0, x1, y1 = markup.box(layer, 200, 100)
+            x, y = ((x0 + x1) / 2, (y0 + y1) / 2)
+            if layer["kind"] in ("pen", "highlight", "line", "arrow"):
+                x, y = 80, 50
+            self.assertEqual(markup.hit((layer,), x, y, 200, 100, 4), 0, layer["kind"])
+
+    def test_drawings_follow_turns_flips_and_crops(self):
+        for change in (lambda e: edit.rotate(e, 1), lambda e: edit.rotate(e, -1), lambda e: edit.flip(e, True),
+                       lambda e: edit.flip(e, False), lambda e: edit.set_crop(e, [0.1, 0.1, 0.8, 0.8])):
+            a = np.zeros((100, 200, 3), np.uint8)
+            a[20:40, 30:70] = (0, 255, 0)
+            im = Image.fromarray(a)
+            mark = {"kind": "rect", "pts": ((0.15, 0.2), (0.35, 0.4)), "color": "#ff0000", "width": 0.001, "fill": True}
+            e = self.made(mark)
+            change(e)
+            shot = edit.geometry(im, e)
+            out = np.asarray(markup.compose(shot, e["layers"], None))
+            green = (out[..., 1] > 200) & (out[..., 0] < 60)
+            self.assertLess(green.sum(), 60)                      # the red mark still covers the green patch
+
+    def test_saving_with_a_drawing(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "a.jpg")
+            self.im.save(src)
+            target = edit.copy_name(src)
+            edit.save(self.im, self.made(RED, backdrop=dict(markup.NEW_BACKDROP)), target, src)
+            with Image.open(target) as written:
+                self.assertEqual(written.size, (224, 124))
+
+
+if __name__ == "__main__":
+    unittest.main()

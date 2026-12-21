@@ -1,12 +1,14 @@
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import edit, info, loader as loading, model
+from . import edit, info, loader as loading, markup, model
 from .preview import WHOLE, Preview
 from .loader import THUMB
 from .panel import Panel
+from .toolbar import Toolbar, glyph
 from .view import ImageView
 
 PANEL_MIN, PANEL_MAX = 250, 480
@@ -39,6 +41,15 @@ CSS = b"""
 .lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
 .lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
 .lumi-grip { min-width: 7px; }
+.lumi-tools { padding: 6px 4px; border-right: 1px solid alpha(currentColor, 0.10); }
+.lumi-tools button { min-width: 32px; min-height: 32px; padding: 0; border-radius: 9px; }
+.lumi-tools button:checked { background: @theme_selected_bg_color; color: white; }
+.lumi-side flowboxchild { padding: 0; min-height: 0; }
+.lumi-side .lumi-swatch, .lumi-side .lumi-emoji, .lumi-side .lumi-small { min-width: 0; min-height: 0; padding: 2px; }
+.lumi-side .lumi-emoji { font-size: 1.35em; }
+.lumi-side .lumi-layer { border-radius: 8px; padding: 0 2px; }
+.lumi-side .lumi-layer.chosen { background: alpha(@theme_selected_bg_color, 0.18); }
+.lumi-side .lumi-layer button { min-width: 0; min-height: 24px; padding: 0 3px; }
 .lumi-side .linked > button { min-width: 0; padding-left: 4px; padding-right: 4px; }
 .lumi-side .lumi-foot button { min-width: 0; padding-left: 4px; padding-right: 4px; }
 .lumi-side .lumi-dot { min-width: 20px; min-height: 20px; padding: 0; border-radius: 999px; background-image: none; border: 2px solid transparent; box-shadow: none; }
@@ -79,6 +90,11 @@ class Window(Gtk.ApplicationWindow):
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.rendering = self.dirty = self.comparing = self.cropping = self.saving = False
         self.discard = False
+        self.show_mark = False
+        self.style = {}                  # colour, sizes and the sticker for new drawings
+        self.tool = "pen"
+        self.undone, self.redone = {}, {}      # path -> drawings as they were
+        self._last_change = (None, 0.0)
 
         self.header = Gtk.HeaderBar()
         self.title_label = Gtk.Label(label="Lumi", ellipsize=Pango.EllipsizeMode.MIDDLE)
@@ -100,7 +116,10 @@ class Window(Gtk.ApplicationWindow):
         side_button = Gtk.ToggleButton(icon_name="document-edit-symbolic", tooltip_text="Edit (E)",
                                        action_name="win.edit")
         side_button.set_focus_on_click(False)
-        for w in (side_button, button("view-fullscreen-symbolic", "Full screen (F)", self.toggle_fullscreen),
+        mark_button = Gtk.ToggleButton(tooltip_text="Mark up: draw, text, blur, stickers (M)", action_name="win.mark")
+        mark_button.set_child(glyph("highlight"))
+        mark_button.set_focus_on_click(False)
+        for w in (side_button, mark_button, button("view-fullscreen-symbolic", "Full screen (F)", self.toggle_fullscreen),
                   button("object-rotate-right-symbolic", "Rotate the view (R)", lambda: self.view.rotate()),
                   button("list-add-symbolic", "Zoom in (+)", lambda: self.view.zoom_by(1.25)),
                   self.zoom_button,
@@ -110,6 +129,10 @@ class Window(Gtk.ApplicationWindow):
         self.view = ImageView()
         self.view.connect("crop-changed", self._crop_dragged)
         self.view.connect("moved", self._view_moved)
+        self.view.connect("drawn", self._drawn)
+        self.view.connect("picked", lambda *_: self._sync_panel())
+        self.view.connect("text-wanted", self._ask_text)
+        self.view.style = self.style
         self.view.connect("zoom-changed", lambda *_: self.zoom_button.set_label(f"{self.view.zoom * 100:.0f}%"))
         self.message = Gtk.Label(label="Drop a picture here, or press Ctrl+O", wrap=True,
                                  halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, can_target=False)
@@ -207,7 +230,10 @@ class Window(Gtk.ApplicationWindow):
                                           transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT)
         # without this the sliders' wish to grow spreads to the panel, which then takes half the window
         self.side_revealer.set_hexpand(False)
+        self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo)
+        self.toolbar.set_visible(False)
         row = Gtk.Box()
+        row.append(self.toolbar)
         row.append(box)
         row.append(self.side_revealer)
         self.set_child(row)
@@ -277,7 +303,10 @@ class Window(Gtk.ApplicationWindow):
         self.view.show_picture(picture)
         self._say("" if picture else "Could not open this picture.\nThe file may be damaged or of an unsupported kind.")
         self._reset_tools()
-        if self.show_edit or not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)):
+        self._show_markup()
+        if self.show_mark:
+            self.view.set_tool(self.tool if self._editable() else None)
+        if self.show_edit or not edit.plain_pixels(self.edits.get(path, edit.NEUTRAL)):
             self.refresh()
         self._sync()
 
@@ -313,17 +342,29 @@ class Window(Gtk.ApplicationWindow):
     def _sync_panel(self):
         path = self.current()
         panel = self.panel
-        self.side_revealer.set_reveal_child((self.show_info or self.show_edit) and not self.is_fullscreen())
-        panel.title.set_label("Edit" if self.show_edit else "Information")
+        self.side_revealer.set_reveal_child((self.show_info or self.show_edit or self.show_mark)
+                                            and not self.is_fullscreen())
+        panel.title.set_label("Mark up" if self.show_mark else "Edit" if self.show_edit else "Information")
         panel.tools.set_visible(self.show_edit)
-        panel.footer.set_visible(self.show_edit)
+        panel.marks.set_visible(self.show_mark)
+        panel.footer.set_visible(self.show_edit or self.show_mark)
+        panel.compare_row.set_visible(self.show_edit)
+        panel.reset_button.set_label("Clear" if self.show_mark else "Reset")
+        self.toolbar.set_visible(self.show_mark and not self.is_fullscreen())
         panel.details.set_visible(self.show_info)
         editable = self._editable()
         panel.tools.set_sensitive(editable)
+        panel.marks.set_sensitive(editable)
+        self.toolbar.set_sensitive(editable)
         panel.footer.set_sensitive(editable and not self.saving)
-        changed = bool(path) and not edit.is_neutral(self.edits.get(path, edit.NEUTRAL))
+        e = self.edits.get(path, edit.NEUTRAL)
+        changed = bool(path) and not edit.is_neutral(e)
         panel.save_button.set_sensitive(changed)
-        panel.reset_button.set_sensitive(changed)
+        panel.reset_button.set_sensitive(bool(e["layers"] or e["backdrop"]) if self.show_mark else changed)
+        if self.show_mark:
+            panel.marks.refresh(self.tool, e["layers"], self.view.selected, e["backdrop"], self.style)
+            self.toolbar.buttons["undo"].set_sensitive(bool(self.undone.get(path)))
+            self.toolbar.buttons["redo"].set_sensitive(bool(self.redone.get(path)))
         if self.show_info:
             shown = self.original if self.original and self.original.path == path else None
             if getattr(self, "_details_for", None) != (path, shown):
@@ -337,7 +378,26 @@ class Window(Gtk.ApplicationWindow):
         self._details_for = None
         self._sync_panel()
 
+    def _set_mark(self, on):
+        if on and self.show_edit:
+            self._set_edit(False)
+        self.show_mark = on
+        self.mark_action.set_state(GLib.Variant("b", on))
+        if on and self._editable():
+            if self.view.turns:             # a view turned with R: draw on it as it is seen
+                self._edit()
+                self.view.turns = 0
+                self.view.fit_to_window()
+                self._changed()
+            self.toolbar.show_tool(self.tool)
+            self.view.set_tool(self.tool)
+        else:
+            self.view.set_tool(None)
+        self._sync_panel()
+
     def _set_edit(self, on):
+        if on and self.show_mark:
+            self._set_mark(False)
         self.show_edit = on
         self.edit_action.set_state(GLib.Variant("b", on))
         if not on:
@@ -365,15 +425,193 @@ class Window(Gtk.ApplicationWindow):
         return bool(e) and not edit.is_neutral(e) and self.saved.get(path) != e
 
     def _reset_tools(self):
-        self.comparing = self.cropping = False
+        self.comparing = self.cropping = self.view.hide_markup = False
         self.side_by_side(False)
         self.view.set_crop(None)
         self.panel.set_crop_state(False, fresh=True)
         self.panel.load(self.edits.get(self.current(), edit.NEUTRAL))
 
     def _changed(self):
+        self._show_markup()
         self.refresh()
         self._sync()
+
+    # ---- marking up
+    def _show_markup(self):
+        e = self.edits.get(self.current(), edit.NEUTRAL)
+        if self.view.picture and not self.cropping:
+            self.view.set_markup(e["layers"], e["backdrop"])
+
+    def _remember(self, what):
+        """Before a change to the drawings; quick repeats of the same slider count as one step."""
+        path = self.current()
+        e = self._edit()
+        now = time.monotonic()
+        key, at = self._last_change
+        if not (what and key == (path, what) and now - at < 1.0):
+            self.undone.setdefault(path, []).append((e["layers"], e["backdrop"]))
+            del self.undone[path][:-100]
+            self.redone.pop(path, None)
+        self._last_change = ((path, what), now)
+        return e
+
+    def _put_layers(self, layers, what=None):
+        e = self._remember(what)
+        e["layers"] = tuple(layers)
+        self._show_markup()
+        self._sync()
+
+    def _drawn(self, view):
+        layers = view.layers
+        self._put_layers(layers)
+        if layers and layers[-1]["kind"] == "sticker" and self.tool == "sticker":
+            self.pick_tool("select")                    # ready to size it
+            self.view.select(len(layers) - 1)
+
+    def pick_tool(self, name):
+        if not self._editable():
+            return
+        self.tool = name
+        self.toolbar.show_tool(name)
+        self.view.set_tool(name)
+        self._sync_panel()
+
+    def _selection(self):
+        i = self.view.selected
+        return i if i is not None and i < len(self.view.layers) else None
+
+    def set_style(self, key, value):
+        self.style[key] = value
+        i = self._selection()
+        if i is None or not self._editable():
+            return
+        layer = self.view.layers[i]
+        name = {"text_size": "size", "number_size": "size", "sticker_size": "size"}.get(key, key)
+        if name == "width" and layer["kind"] == "highlight":
+            value *= 4
+        if name not in layer and not (name == "fill" and layer["kind"] == "text"):
+            return
+        if layer.get(name) != value:
+            layers = list(self.view.layers)
+            layers[i] = dict(layer, **{name: value})
+            self._put_layers(layers, name)
+
+    def set_sticker(self, sticker):
+        self.style["sticker"] = sticker
+        i = self._selection()
+        if i is not None and self.view.layers[i]["kind"] == "sticker":
+            layers = list(self.view.layers)
+            layers[i] = {k: v for k, v in layers[i].items() if k not in ("emoji", "image")} | sticker
+            self._put_layers(layers)
+        elif self._editable():
+            self.pick_tool("sticker")
+
+    def set_backdrop(self, changes):
+        if not self._editable():
+            return
+        old = self.edits.get(self.current(), edit.NEUTRAL)["backdrop"]
+        new = None if changes is None else dict(old or markup.NEW_BACKDROP, **changes)
+        if new != old:
+            e = self._remember("backdrop" + "".join(changes or ()))
+            e["backdrop"] = new
+            self._show_markup()
+            self._sync()
+
+    def layer_select(self, i):
+        self.pick_tool("select")
+        self.view.select(i)
+
+    def layer_hidden(self, i, hidden):
+        layers = list(self.view.layers)
+        layers[i] = dict(layers[i], hidden=hidden)
+        self._put_layers(layers)
+
+    def layer_move(self, i, step):
+        layers = list(self.view.layers)
+        layers[i], layers[i + step] = layers[i + step], layers[i]
+        if self.view.selected == i:
+            self.view.selected = i + step
+        elif self.view.selected == i + step:
+            self.view.selected = i
+        self._put_layers(layers)
+
+    def layer_delete(self, i):
+        layers = list(self.view.layers)
+        del layers[i]
+        self.view.selected = None
+        self._put_layers(layers)
+
+    def _step(self, taken, kept):
+        path = self.current()
+        if not self._editable() or not taken.get(path):
+            return
+        e = self._edit()
+        kept.setdefault(path, []).append((e["layers"], e["backdrop"]))
+        e["layers"], e["backdrop"] = taken[path].pop()
+        self._last_change = (None, 0.0)
+        self.view.selected = None
+        self._show_markup()
+        self._sync()
+
+    def undo(self):
+        self._step(self.undone, self.redone)
+
+    def redo(self):
+        self._step(self.redone, self.undone)
+
+    def _ask_text(self, _view, fx, fy, index):
+        layer = self.view.layers[index] if index >= 0 else None
+        entry = Gtk.Entry(text=layer["text"] if layer else "", placeholder_text="Type, then press Enter",
+                          width_chars=24)
+        pop = Gtk.Popover(child=entry)
+        pop.set_parent(self.view)
+        px, py, pw, ph = self.view._picture_box()
+        spot = Gdk.Rectangle()
+        spot.x, spot.y, spot.width, spot.height = int(px + fx * pw), int(py + fy * ph), 1, 1
+        pop.set_pointing_to(spot)
+        path = self.current()
+
+        def done(*_):
+            text = entry.get_text().strip()
+            pop.popdown()
+            if path != self.current():
+                return
+            layers = list(self.view.layers)
+            if layer is not None and index < len(layers):
+                if text:
+                    layers[index] = dict(layers[index], text=text)
+                else:
+                    del layers[index]
+                self.view.selected = None
+                self._put_layers(layers)
+            elif text:
+                layers.append({"kind": "text", "pts": ((fx, fy),), "text": text,
+                               "color": self.style.get("color", markup.PALETTE[0]),
+                               "size": self.style.get("text_size", 0.05), "fill": self.style.get("fill", False)})
+                self._put_layers(layers)
+                self.pick_tool("select")
+                self.view.select(len(layers) - 1)
+        entry.connect("activate", done)
+        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        self.text_popover = pop
+        GLib.idle_add(lambda: (pop.popup(), entry.grab_focus()) and False)
+
+    def choose_file(self, title, done, folder=None):
+        dialog = Gtk.FileDialog(title=title)
+        images = Gtk.FileFilter(name="Pictures")
+        images.add_pixbuf_formats()
+        filters = Gio.ListStore(item_type=Gtk.FileFilter)
+        filters.append(images)
+        dialog.set_filters(filters)
+        if folder and os.path.isdir(folder):
+            dialog.set_initial_folder(Gio.File.new_for_path(folder))
+
+        def chosen(d, result):
+            try:
+                done(d.open_finish(result).get_path())
+            except GLib.Error:
+                pass
+        dialog.open(self, None, chosen)
 
     def set_value(self, key, value):
         if not self._editable():
@@ -399,11 +637,15 @@ class Window(Gtk.ApplicationWindow):
 
     def turn(self, direction):
         if self._editable():
+            self.undone.pop(self.current(), None)      # older drawings no longer line up
+            self.redone.pop(self.current(), None)
             edit.rotate(self._edit(), direction)
             self._recrop()
 
     def flip(self, horizontal):
         if self._editable():
+            self.undone.pop(self.current(), None)
+            self.redone.pop(self.current(), None)
             edit.flip(self._edit(), horizontal)
             self.panel.load(self._edit())
             self._recrop()
@@ -426,6 +668,7 @@ class Window(Gtk.ApplicationWindow):
         self.panel.set_crop_state(on)
         if on:
             self.view.turns = 0
+            self.view.set_markup((), None)
             self.view.set_crop(e["crop"] or [0.0, 0.0, 1.0, 1.0], self._lock())
         else:
             self.view.set_crop(None)
@@ -466,7 +709,9 @@ class Window(Gtk.ApplicationWindow):
             return
         w, h = self._frame()
         e = self._edit()
-        e["crop"] = model.centred_crop(r, w, h)
+        edit.set_crop(e, model.centred_crop(r, w, h))
+        self.undone.pop(self.current(), None)          # drawings moved with the frame
+        self.redone.pop(self.current(), None)
         if not self.cropping:
             self.crop_mode(True)
         else:
@@ -476,11 +721,21 @@ class Window(Gtk.ApplicationWindow):
     def _crop_dragged(self, _view):
         rect = self.view.crop
         whole = rect[2] > 0.999 and rect[3] > 0.999
-        self._edit()["crop"] = None if whole else list(rect)
+        edit.set_crop(self._edit(), None if whole else list(rect))
+        self.undone.pop(self.current(), None)          # drawings moved with the frame
+        self.redone.pop(self.current(), None)
         self._sync()
 
     def reset_edit(self):
         if not self.current():
+            return
+        if self.show_mark:                              # "Clear": the drawings only
+            if self._editable():
+                e = self._remember(None)
+                e["layers"], e["backdrop"] = (), None
+                self.view.selected = None
+                self._show_markup()
+                self._sync()
             return
         self.edits.pop(self.current(), None)
         self.saved.pop(self.current(), None)
@@ -489,7 +744,8 @@ class Window(Gtk.ApplicationWindow):
 
     def compare(self, on):
         if self.comparing != on and self._editable() and not self.cropping:
-            self.comparing = on
+            self.comparing = self.view.hide_markup = on
+            self.view.queue_draw()
             self.refresh()
 
     def _view_moved(self, *_):
@@ -500,7 +756,7 @@ class Window(Gtk.ApplicationWindow):
         def settled():
             self._settling = 0
             path = self.current()
-            if path and not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)) and not self.cropping:
+            if path and not edit.plain_pixels(self.edits.get(path, edit.NEUTRAL)) and not self.cropping:
                 self.refresh()
             return False
         self._settling = GLib.timeout_add(120, settled)
@@ -519,7 +775,7 @@ class Window(Gtk.ApplicationWindow):
             return
         path, original = self.current(), self.original
         e = self.edits.get(path, edit.NEUTRAL)
-        plain = self.comparing or (edit.is_neutral(e) and not self.cropping)
+        plain = self.comparing or (edit.plain_pixels(e) and not self.cropping)
         if plain:
             self.view.set_preview(path, original.texture, original.width, original.height)
             if not (self.show_edit and self.panel.advanced.get_active()):
@@ -664,7 +920,7 @@ class Window(Gtk.ApplicationWindow):
         action("fit", lambda: self.view.fit_to_window())
         action("actual", lambda: self.view.zoom_to(1.0))
         action("fullscreen", self.toggle_fullscreen)
-        action("rotate", lambda: self.view.rotate())
+        action("rotate", lambda: self.turn(1) if self.show_mark else self.view.rotate())
         self.strip_action = Gio.SimpleAction.new_stateful("strip", None, GLib.Variant("b", self.strip_wanted))
         self.strip_action.connect("activate", lambda *_: self._toggle_strip())
         self.add_action(self.strip_action)
@@ -674,6 +930,8 @@ class Window(Gtk.ApplicationWindow):
             self.add_action(a)
             return a
 
+        self.mark_action = toggle("mark", self.show_mark, lambda: self._set_mark(not self.show_mark))
+        action("mark-show", lambda: self._set_mark(True))
         self.info_action = toggle("info", self.show_info, lambda: self._set_info(not self.show_info))
         self.edit_action = toggle("edit", self.show_edit, lambda: self._set_edit(not self.show_edit))
         action("edit-show", lambda: self._set_edit(True))       # plain menu entries, without a tick box
@@ -688,7 +946,7 @@ class Window(Gtk.ApplicationWindow):
                         (("Rotate the view", "rotate", "R"), ("Thumbnails", "strip", "T")),
                         (("Copy picture", "copy", "<Control>C"), ("Show in folder", "folder", None),
                          ("Set as wallpaper", "wallpaper", None)),
-                        (("Edit picture", "edit-show", "E"), ("File details", "details-show", "I"),
+                        (("Edit picture", "edit-show", "E"), ("Mark up", "mark-show", "M"), ("File details", "details-show", "I"),
                          ("Move to Trash", "trash", "Delete"))):
             part = Gio.Menu()
             for label, name, accel in section:
@@ -712,10 +970,24 @@ class Window(Gtk.ApplicationWindow):
         self.menu.popup()
 
     def copy_picture(self):
-        if self.view.picture:
-            # declared as a plain Gdk.Texture, so GTK offers png/jpeg and only encodes when another app pastes
-            value = GObject.Value(Gdk.Texture, self.view.picture.texture)
-            self.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(value))
+        path = self.current()
+        e = self.edits.get(path, edit.NEUTRAL)
+        if path and not edit.is_neutral(e):                 # what is seen, drawings and all
+            e = dict(e)
+
+            def work():
+                im = edit.render(loading.pixels(path), e)
+                if e["layers"] or e["backdrop"]:
+                    im = markup.compose(im, e["layers"], e["backdrop"])
+                GLib.idle_add(lambda: self._to_clipboard(loading.texture_from_image(im)) and False)
+            self.worker.submit(work)
+        elif self.view.picture:
+            self._to_clipboard(self.view.picture.texture)
+
+    def _to_clipboard(self, texture):
+        # declared as a plain Gdk.Texture, so GTK offers png/jpeg and only encodes when another app pastes
+        value = GObject.Value(Gdk.Texture, texture)
+        self.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(value))
 
     def show_in_folder(self):
         Gtk.FileLauncher(file=Gio.File.new_for_path(self.current())).open_containing_folder(self, None, None)
@@ -754,6 +1026,8 @@ class Window(Gtk.ApplicationWindow):
         del self.paths[i]
         self.edits.pop(path, None)
         self.saved.pop(path, None)
+        self.undone.pop(path, None)
+        self.redone.pop(path, None)
         self.loader.forget(path)
         self.index = -1
         self.store.remove(i)
@@ -853,6 +1127,22 @@ class Window(Gtk.ApplicationWindow):
 
     def _key(self, _c, keyval, _code, state):
         name = Gdk.keyval_name(keyval) or ""
+        if isinstance(self.get_focus(), Gtk.Text):
+            return False                  # typing: letters are letters
+        if self.show_mark:
+            if state & Gdk.ModifierType.CONTROL_MASK and name in ("z", "Z", "y"):
+                self.redo() if name == "y" or state & Gdk.ModifierType.SHIFT_MASK else self.undo()
+                return True
+            if name in ("Delete", "KP_Delete", "BackSpace"):   # never the file while drawing
+                if self._selection() is not None:
+                    self.layer_delete(self._selection())
+                return True
+            if name == "Escape":
+                if self._selection() is not None:
+                    self.view.select(None)
+                else:
+                    self._set_mark(False)
+                return True
         if state & Gdk.ModifierType.CONTROL_MASK:
             if name in ("o", "O"):
                 self.choose()
@@ -889,6 +1179,7 @@ class Window(Gtk.ApplicationWindow):
             "r": view.rotate, "f": self.toggle_fullscreen, "F11": self.toggle_fullscreen,
             "t": self._toggle_strip, "i": lambda: self._set_info(not self.show_info), "e": lambda: self._set_edit(not self.show_edit),
             "y": lambda: self.side_by_side(not self.view.twin),
+            "m": lambda: self._set_mark(not self.show_mark),
             "Delete": lambda: self.current() and self.ask_trash(),
             "Menu": lambda: self.popup_menu(view.get_width() / 2, view.get_height() / 2),
             "Escape": lambda: self.unfullscreen() if self.is_fullscreen() else self.close(),

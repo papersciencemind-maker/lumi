@@ -1,0 +1,485 @@
+"""What is drawn on top of a picture: layers (bottom first) and the backdrop around it.
+
+The same painting code draws on screen and into the saved file. A layer is a dict that is replaced, never
+changed in place. Points are fractions of the finished picture (they may lie outside it, on the backdrop);
+widths and sizes are fractions of its long side."""
+import math
+import os
+
+import cairo
+import gi
+import numpy as np
+from PIL import Image, ImageFilter
+
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import GLib, Pango, PangoCairo
+
+BOXES = ("rect", "ellipse", "blur")                  # two opposite corners
+STROKES = ("pen", "highlight")                        # many points
+ENDS = ("line", "arrow")                              # two ends
+ANCHORED = ("text", "sticker", "number")              # one point and a size
+NAMES = {"pen": "Drawing", "highlight": "Highlight", "line": "Line", "arrow": "Arrow", "rect": "Rectangle",
+         "ellipse": "Ellipse", "blur": "Blur", "text": "Text", "sticker": "Sticker", "number": "Number"}
+PALETTE = ("#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#0a84ff", "#5e5ce6", "#bf5af2", "#ff2d55",
+           "#ffffff", "#aeaeb2", "#000000")
+STICKERS = ("😀 😂 😍 😎 🤔 😮 😢 😡 👍 👎 👏 🙏 👀 💪 ✌️ 👉 ❤️ 🔥 ⭐ ✨ 🎉 💯 ✅ ❌ ⚠️ ❓ ❗ 💡 📌 📍 🔍 🔒 "
+            "🐱 🐶 🌸 🌈 ☀️ 🌙 ☕ 🎂").split()
+
+# the backdrops of GlassDeck's screenshot editor: id -> (base colour, ((x, y, radius, colour) blobs))
+ABSTRACT = (
+    ("sunset", "#ff7a59", ((0.1, 0.1, 0.8, "#ffb347"), (0.9, 0.3, 0.7, "#ff3d77"), (0.5, 1.0, 0.8, "#8e2de2"))),
+    ("ocean", "#1b6dc1", ((0.0, 0.2, 0.8, "#00d2ff"), (1.0, 0.0, 0.7, "#3a47d5"), (0.7, 1.0, 0.9, "#00b09b"))),
+    ("candy", "#ff85c0", ((0.1, 0.9, 0.8, "#a18cff"), (0.9, 0.1, 0.8, "#ffd36e"), (0.5, 0.4, 0.5, "#ff5fa2"))),
+    ("aurora", "#0f2a4a", ((0.2, 0.1, 0.7, "#12d6a3"), (0.85, 0.5, 0.6, "#7b5cff"), (0.3, 1.0, 0.7, "#0a84ff"))),
+    ("mango", "#ffb300", ((0.0, 0.0, 0.8, "#ffe259"), (1.0, 0.8, 0.8, "#ff5e3a"), (0.3, 0.9, 0.5, "#ffa751"))),
+    ("grape", "#41156b", ((0.15, 0.2, 0.7, "#c33aff"), (0.9, 0.15, 0.6, "#ff4d8d"), (0.7, 1.0, 0.8, "#2b5cff"))),
+    ("forest", "#0b4d3b", ((0.1, 0.0, 0.8, "#a8e063"), (1.0, 0.5, 0.7, "#11998e"), (0.2, 1.0, 0.6, "#38ef7d"))),
+    ("peach", "#ffd3c2", ((0.0, 0.6, 0.8, "#ffecd2"), (1.0, 0.0, 0.7, "#fcb69f"), (0.8, 1.0, 0.8, "#c2b6ff"))),
+)
+PLAIN = (("black", "#141416"), ("gray", "#8e8e93"), ("white", "#ffffff"))
+RATIOS = (("Auto", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 3 / 2), ("16:9", 16 / 9), ("4:5", 4 / 5),
+          ("9:16", 9 / 16))
+NEW_BACKDROP = {"bg": "sunset", "color": "#5e5ce6", "image": None, "pad": 0.06, "radius": 0.015, "shadow": 40,
+                "ratio": "Auto"}
+
+
+def rgb(colour):
+    return tuple(int(colour[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+
+
+def is_light(colour):
+    r, g, b = rgb(colour)
+    return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
+
+
+def rounded(cr, x, y, w, h, r):
+    """A squircle-cornered rectangle, as MacMint draws them."""
+    s = max(0.0, min(r * 1.45, w / 2.0, h / 2.0))
+    if s <= 0:
+        cr.rectangle(x, y, w, h)
+        return
+    cr.new_sub_path()
+    for cx, cy, sx, sy, from_top in ((x + w - s, y + s, 1, -1, True), (x + w - s, y + h - s, 1, 1, False),
+                                     (x + s, y + h - s, -1, 1, True), (x + s, y + s, -1, -1, False)):
+        for i in range(13):
+            t = math.pi / 2 * (1 - i / 12 if from_top else i / 12)
+            cr.line_to(cx + sx * s * math.cos(t) ** (2 / 3.6), cy + sy * s * math.sin(t) ** (2 / 3.6))
+    cr.close_path()
+
+
+# ---- turning Pillow pictures into something cairo can draw
+def surface(im):
+    a = np.array(im.convert("RGBA"), np.uint16)
+    alpha = a[:, :, 3:4]
+    a[:, :, :3] = (a[:, :, :3] * alpha + 127) // 255           # cairo wants colour times alpha
+    bgra = np.ascontiguousarray(a[:, :, [2, 1, 0, 3]].astype(np.uint8))
+    s = cairo.ImageSurface.create_for_data(bgra, cairo.FORMAT_ARGB32, im.width, im.height, im.width * 4)
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, im.width, im.height)    # a surface that owns its pixels
+    cr = cairo.Context(out)
+    cr.set_source_surface(s, 0, 0)
+    cr.paint()
+    return out
+
+
+def image(surf):
+    surf.flush()
+    w, h, stride = surf.get_width(), surf.get_height(), surf.get_stride()
+    a = np.frombuffer(surf.get_data(), np.uint8).reshape(h, stride // 4, 4)[:, :w, [2, 1, 0, 3]].astype(np.uint16)
+    alpha = a[:, :, 3:4]
+    a[:, :, :3] = np.minimum((a[:, :, :3] * 255 + alpha // 2) // np.maximum(alpha, 1), 255)
+    return Image.fromarray(a.astype(np.uint8), "RGBA")
+
+
+_pictures = {}
+
+
+def picture(path, limit=2400):
+    """A sticker or backdrop file as (surface, width, height), or None."""
+    if path not in _pictures:
+        try:
+            from .loader import pixels
+            im = pixels(path)
+            im.thumbnail((limit, limit))
+            _pictures[path] = (surface(im), im.width, im.height)
+        except Exception:
+            _pictures[path] = None
+    return _pictures[path]
+
+
+# ---- geometry of layers
+def _text_layout(cr, text, size):
+    layout = PangoCairo.create_layout(cr)
+    font = Pango.FontDescription("Sans Bold")
+    font.set_absolute_size(max(4.0, size) * Pango.SCALE)
+    layout.set_font_description(font)
+    layout.set_text(text, -1)
+    return layout
+
+
+def _measure(text, size):
+    cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
+    return _text_layout(cr, text, size).get_pixel_size()
+
+
+def box(layer, width, height):
+    """(x0, y0, x1, y1) in picture pixels."""
+    long_side = max(width, height)
+    pts = [(x * width, y * height) for x, y in layer["pts"]]
+    kind = layer["kind"]
+    if kind in ANCHORED:
+        x, y = pts[0]
+        size = layer["size"] * long_side
+        if kind == "text":
+            w, h = _measure(layer["text"], size)
+            pad = size * 0.3 if layer.get("fill") else 0
+            return x - w / 2 - pad, y - (h + pad) / 2, x + w / 2 + pad, y + (h + pad) / 2
+        half = size / 2
+        if kind == "sticker" and layer.get("image") and picture(layer["image"]):
+            _s, iw, ih = picture(layer["image"])
+            return x - half, y - half * ih / iw, x + half, y + half * ih / iw
+        return x - half, y - half, x + half, y + half
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    grow = layer.get("width", 0) * long_side / 2
+    return min(xs) - grow, min(ys) - grow, max(xs) + grow, max(ys) + grow
+
+
+def _segment_distance(p, a, b):
+    ax, ay, bx, by = *a, *b
+    dx, dy = bx - ax, by - ay
+    t = 0 if dx == dy == 0 else max(0, min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy)
+
+
+def hit(layers, x, y, width, height, near):
+    """Index of the topmost visible layer at picture pixel (x, y), or None."""
+    for i in range(len(layers) - 1, -1, -1):
+        layer = layers[i]
+        if layer.get("hidden"):
+            continue
+        x0, y0, x1, y1 = box(layer, width, height)
+        if not (x0 - near <= x <= x1 + near and y0 - near <= y <= y1 + near):
+            continue
+        if layer["kind"] in STROKES + ENDS:
+            pts = [(px * width, py * height) for px, py in layer["pts"]]
+            reach = near + layer["width"] * max(width, height) / 2
+            if not any(_segment_distance((x, y), a, b) <= reach for a, b in zip(pts, pts[1:] or pts)):
+                continue
+        return i
+    return None
+
+
+def handles(layer, width, height):
+    """Where a selected layer can be grabbed to reshape it: {name: (x, y)} in picture pixels."""
+    if layer["kind"] in ENDS:
+        return {i: (px * width, py * height) for i, (px, py) in enumerate(layer["pts"])}
+    x0, y0, x1, y1 = box(layer, width, height)
+    return {"corner": (x1, y1)}
+
+
+def moved(layer, dx, dy):
+    """dx, dy in fractions."""
+    return dict(layer, pts=tuple((x + dx, y + dy) for x, y in layer["pts"]))
+
+
+def reshaped(layer, handle, x, y, width, height):
+    """Drag `handle` to picture pixel (x, y)."""
+    kind, fx, fy = layer["kind"], x / width, y / height
+    if kind in ENDS:
+        pts = list(layer["pts"])
+        pts[handle] = (fx, fy)
+        return dict(layer, pts=tuple(pts))
+    x0, y0, x1, y1 = box(layer, width, height)
+    if kind in BOXES:
+        (ax, ay), (bx, by) = layer["pts"]
+        return dict(layer, pts=((min(ax, bx), min(ay, by)), (fx, fy)))
+    if kind in ANCHORED:
+        cx, cy = layer["pts"][0][0] * width, layer["pts"][0][1] * height
+        old = max(1.0, math.hypot(x1 - cx, y1 - cy))
+        return dict(layer, size=max(0.008, min(1.5, layer["size"] * math.hypot(x - cx, y - cy) / old)))
+    k = max(0.05, math.hypot(x - x0, y - y0) / max(1.0, math.hypot(x1 - x0, y1 - y0)))     # a drawing: scale it
+    return dict(layer, pts=tuple(((x0 + (px * width - x0) * k) / width, (y0 + (py * height - y0) * k) / height)
+                                 for px, py in layer["pts"]))
+
+
+def mapped(layers, point, scale=1.0):
+    """Every point through `point(x, y)`; used when the picture is turned, flipped or cropped."""
+    out = []
+    for layer in layers:
+        new = dict(layer, pts=tuple(point(x, y) for x, y in layer["pts"]))
+        for key in ("width", "size", "strength"):
+            if key in new:
+                new[key] = new[key] * scale
+        out.append(new)
+    return tuple(out)
+
+
+# ---- painting
+def _sticker(cr, layer, x0, y0, x1, y1):
+    if layer.get("image"):
+        found = picture(layer["image"])
+        if not found:
+            return
+        surf, iw, _ih = found
+        cr.save()
+        cr.translate(x0, y0)
+        cr.scale((x1 - x0) / iw, (x1 - x0) / iw)
+        cr.set_source_surface(surf, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+        cr.paint()
+        cr.restore()
+        return
+    layout = _text_layout(cr, layer["emoji"], (y1 - y0) * 0.8)
+    w, h = layout.get_pixel_size()
+    cr.move_to((x0 + x1 - w) / 2, (y0 + y1 - h) / 2)
+    cr.set_source_rgb(0, 0, 0)
+    PangoCairo.show_layout(cr, layout)
+
+
+def paint_layer(cr, layer, width, height):
+    """Any layer but blur, in picture pixel coordinates."""
+    kind = layer["kind"]
+    long_side = max(width, height)
+    pts = [(x * width, y * height) for x, y in layer["pts"]]
+    line = layer.get("width", 0.004) * long_side
+    r, g, b = rgb(layer.get("color", "#ff3b30"))
+    cr.save()
+    cr.new_path()
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.set_line_width(line)
+    cr.set_source_rgb(r, g, b)
+    if kind in STROKES:
+        if kind == "highlight":
+            cr.set_source_rgba(r, g, b, 0.42)                 # see-through, the words below stay readable
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
+        cr.move_to(*pts[0])
+        for i in range(1, len(pts) - 1):                      # smooth: curves through the midpoints
+            mx, my = (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2
+            (cx, cy), (px, py) = cr.get_current_point(), pts[i]
+            cr.curve_to(cx + 2 / 3 * (px - cx), cy + 2 / 3 * (py - cy), mx + 2 / 3 * (px - mx), my + 2 / 3 * (py - my),
+                        mx, my)
+        cr.line_to(*pts[-1])
+        cr.stroke()
+    elif kind in ENDS:
+        (x0, y0), (x1, y1) = pts
+        if kind == "arrow":
+            a = math.atan2(y1 - y0, x1 - x0)
+            head = min(max(line * 4.5, long_side * 0.018), math.hypot(x1 - x0, y1 - y0))
+            bx, by = x1 - head * math.cos(a), y1 - head * math.sin(a)
+            cr.move_to(x0, y0)
+            cr.line_to(bx + head * 0.3 * math.cos(a), by + head * 0.3 * math.sin(a))
+            cr.stroke()
+            cr.move_to(x1, y1)
+            for side in (1, -1):
+                cr.line_to(bx + side * head * 0.55 * math.sin(a), by - side * head * 0.55 * math.cos(a))
+                if side == 1:
+                    cr.line_to(bx + head * 0.22 * math.cos(a), by + head * 0.22 * math.sin(a))
+            cr.close_path()
+            cr.fill()
+        else:
+            cr.move_to(x0, y0)
+            cr.line_to(x1, y1)
+            cr.stroke()
+    elif kind in ("rect", "ellipse"):
+        (ax, ay), (bx, by) = pts
+        x0, y0, w, h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
+        if w > 0.5 and h > 0.5:
+            if kind == "rect":
+                rounded(cr, x0, y0, w, h, min(w, h) * 0.08)
+            else:
+                cr.save()
+                cr.translate(x0 + w / 2, y0 + h / 2)
+                cr.scale(w / 2, h / 2)
+                cr.arc(0, 0, 1, 0, 2 * math.pi)
+                cr.restore()
+            cr.fill() if layer.get("fill") else cr.stroke()
+    elif kind == "text":
+        size = layer["size"] * long_side
+        layout = _text_layout(cr, layer["text"], size)
+        w, h = layout.get_pixel_size()
+        x, y = pts[0][0] - w / 2, pts[0][1] - h / 2
+        if layer.get("fill"):
+            x0, y0, x1, y1 = box(layer, width, height)
+            rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
+            cr.fill()
+            cr.set_source_rgb(*((0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)))
+            cr.move_to(x, y)
+            PangoCairo.show_layout(cr, layout)
+        else:                                                 # a thin outline keeps it readable anywhere
+            cr.move_to(x, y)
+            PangoCairo.layout_path(cr, layout)
+            cr.set_line_width(size * 0.12)
+            cr.set_source_rgba(*((0, 0, 0, 0.55) if is_light(layer["color"]) else (1, 1, 1, 0.75)))
+            cr.stroke()
+            cr.move_to(x, y)
+            cr.set_source_rgb(r, g, b)
+            PangoCairo.show_layout(cr, layout)
+    elif kind == "number":
+        x, y = pts[0]
+        radius = layer["size"] * long_side / 2
+        cr.arc(x, y, radius, 0, 2 * math.pi)
+        cr.fill()
+        layout = _text_layout(cr, str(layer.get("number", 1)), radius * 1.15)
+        w, h = layout.get_pixel_size()
+        cr.set_source_rgb(*((0.08, 0.08, 0.1) if is_light(layer.get("color", "#ff3b30")) else (1, 1, 1)))
+        cr.move_to(x - w / 2, y - h / 2)
+        PangoCairo.show_layout(cr, layout)
+    elif kind == "sticker":
+        _sticker(cr, layer, *box(layer, width, height))
+    cr.restore()
+
+
+def blur_area(layer, width, height):
+    """(x, y, w, h) of a blur layer, kept inside the picture, and its radius in pixels."""
+    (ax, ay), (bx, by) = layer["pts"]
+    x0, x1 = sorted((ax * width, bx * width))
+    y0, y1 = sorted((ay * height, by * height))
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
+    return (x0, y0, x1 - x0, y1 - y0), layer["strength"] * max(width, height)
+
+
+def canvas(width, height, backdrop):
+    """Size of the finished result and where the picture sits in it: (w, h, x, y)."""
+    if not backdrop:
+        return width, height, 0, 0
+    pad = backdrop["pad"] * max(width, height)
+    w, h = width + 2 * pad, height + 2 * pad
+    ratio = dict(RATIOS).get(backdrop.get("ratio"))
+    if ratio:                                                 # grow the short side, the picture stays centred
+        if w / h < ratio:
+            w = h * ratio
+        else:
+            h = w / ratio
+    w, h = round(w), round(h)
+    return w, h, (w - width) // 2, (h - height) // 2
+
+
+def paint_background(cr, w, h, backdrop):
+    cr.save()
+    cr.rectangle(0, 0, w, h)
+    cr.clip()
+    bg = backdrop["bg"]
+    plain = dict(PLAIN)
+    found = picture(backdrop["image"]) if bg == "image" and backdrop.get("image") else None
+    if found:
+        surf, iw, ih = found
+        k = max(w / iw, h / ih)
+        cr.translate((w - iw * k) / 2, (h - ih * k) / 2)
+        cr.scale(k, k)
+        cr.set_source_surface(surf, 0, 0)
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+        cr.paint()
+    elif bg in plain or bg == "color":
+        cr.set_source_rgb(*rgb(plain.get(bg, backdrop.get("color", "#5e5ce6"))))
+        cr.paint()
+    else:
+        _i, base, blobs = next((a for a in ABSTRACT if a[0] == bg), ABSTRACT[0])
+        cr.set_source_rgb(*rgb(base))
+        cr.paint()
+        big = max(w, h)
+        for bx, by, br, colour in blobs:
+            grad = cairo.RadialGradient(bx * w, by * h, 0, bx * w, by * h, br * big)
+            r, g, b = rgb(colour)
+            grad.add_color_stop_rgba(0, r, g, b, 1)
+            grad.add_color_stop_rgba(0.55, r, g, b, 0.55)
+            grad.add_color_stop_rgba(1, r, g, b, 0)
+            cr.set_source(grad)
+            cr.paint()
+    cr.restore()
+
+
+def paint_shadow(cr, x, y, width, height, radius, strength, size):
+    """A soft shadow: many faint layers, so there are no visible steps."""
+    if strength <= 0 or size <= 0:
+        return
+    n = 24
+    step = 1 - (1 - min(strength, 95) / 100.0) ** (1.0 / n)
+    drop = size * 0.3
+    for i in range(n):
+        grow = size * (0.5 - i / (n - 1.0))                   # from outside the picture to inside it
+        rounded(cr, x - grow, y + drop - grow, width + 2 * grow, height + 2 * grow, max(1, radius + grow))
+        cr.set_source_rgba(0, 0, 0, step)
+        cr.fill()
+
+
+def paint_frame(cr, width, height, backdrop):
+    """Backdrop and shadow for a width x height picture whose corner is at (0, 0)."""
+    w, h, x, y = canvas(width, height, backdrop)
+    cr.save()
+    cr.translate(-x, -y)
+    paint_background(cr, w, h, backdrop)
+    cr.restore()
+    long_side = max(width, height)
+    paint_shadow(cr, 0, 0, width, height, backdrop["radius"] * long_side, backdrop["shadow"],
+                 min(backdrop["pad"], 0.05) * long_side)
+
+
+def compose(im, layers, backdrop):
+    """The finished picture: `im` (already toned) with its layers and backdrop. Returns RGBA."""
+    width, height = im.size
+    w, h, x, y = canvas(width, height, backdrop)
+    out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(out)
+    cr.translate(x, y)
+    base = surface(im)
+    cr.save()
+    if backdrop:
+        paint_frame(cr, width, height, backdrop)
+        rounded(cr, 0, 0, width, height, backdrop["radius"] * max(width, height))
+        cr.clip()
+    cr.set_source_surface(base, 0, 0)
+    cr.paint()
+    cr.restore()
+    for layer in layers:
+        if layer.get("hidden"):
+            continue
+        if layer["kind"] != "blur":
+            paint_layer(cr, layer, width, height)
+            continue
+        (bx, by, bw, bh), radius = blur_area(layer, width, height)
+        if bw < 1 or bh < 1:
+            continue
+        pad = int(radius * 2) + 1
+        left, top = max(0, int(bx) - pad), max(0, int(by) - pad)
+        piece = im.crop((left, top, min(width, int(bx + bw) + pad), min(height, int(by + bh) + pad)))
+        soft = surface(piece.filter(ImageFilter.GaussianBlur(radius)))
+        cr.save()
+        cr.rectangle(bx, by, bw, bh)
+        cr.clip()
+        cr.set_source_surface(soft, left, top)
+        cr.paint()
+        cr.restore()
+    return image(out)
+
+
+def backdrop_folders():
+    """Picture folders shared with GlassDeck, then the system's wallpapers."""
+    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
+    found = [os.path.join(pictures, "GlassDeck Backgrounds")]
+    try:
+        import json
+        with open(os.path.join(GLib.get_user_config_dir(), "glassdeck", "config.json")) as f:
+            found += [p for p in json.load(f).get("snip_bg_folders", []) if isinstance(p, str)]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return [p for i, p in enumerate(found) if os.path.isdir(p) and p not in found[:i]]
+
+
+def backdrop_images(limit=8):
+    out = []
+    for folder in backdrop_folders():
+        for name in sorted(os.listdir(folder)):
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                out.append(os.path.join(folder, name))
+    return out[:limit]
+
+
+def sticker_files(limit=40):
+    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
+    folder = os.path.join(pictures, "Lumi Stickers")
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.lower().endswith((".png", ".webp", ".svg", ".jpg")))
+    except OSError:
+        return []
+    return [os.path.join(folder, n) for n in names[:limit]]
