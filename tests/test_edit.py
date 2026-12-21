@@ -73,6 +73,38 @@ class EditTest(unittest.TestCase):
             self.assertTrue(edit.copy_name(src).endswith("a-edited-2.jpg"))
             self.assertTrue(edit.copy_name(os.path.join(d, "x.gif")).endswith("x-edited.png"))
 
+    def test_whites_and_blacks_move_the_ends(self):
+        ramp = Image.fromarray(np.tile(np.arange(256, dtype=np.uint8)[None, :, None], (4, 1, 3)))
+        up = edit.render(ramp, made(whites=100))
+        self.assertGreater(up.getpixel((220, 0))[0], 235)
+        self.assertLess(abs(up.getpixel((40, 0))[0] - 40), 3)
+        lifted = edit.render(ramp, made(blacks=100))
+        self.assertGreater(lifted.getpixel((0, 0))[0], 40)
+        self.assertLess(abs(lifted.getpixel((230, 0))[0] - 230), 3)
+
+    def test_effects(self):
+        flat = Image.new("RGB", (400, 300), (100, 100, 100))
+        dark = edit.render(flat, made(vignette=-80))
+        self.assertEqual(dark.getpixel((200, 150)), (100, 100, 100))
+        self.assertLess(dark.getpixel((0, 0))[0], 50)
+        self.assertGreater(edit.render(flat, made(vignette=80)).getpixel((0, 0))[0], 180)
+        grainy = edit.render(flat, made(grain=60))
+        self.assertGreater(np.asarray(grainy).std(), 3)
+        self.assertEqual(grainy.tobytes(), edit.render(flat, made(grain=60)).tobytes())   # not dancing
+        step = Image.new("RGB", (900, 600), (90, 90, 90))
+        step.paste((170, 170, 170), (450, 0, 900, 600))
+        clear = edit.render(step, made(clarity=100))
+        self.assertLess(clear.getpixel((448, 300))[0], 90)                  # the edge stands out more
+        self.assertGreater(clear.getpixel((452, 300))[0], 170)
+
+    def test_a_part_looks_like_the_whole(self):
+        rng = np.random.default_rng(2)
+        im = Image.fromarray(rng.integers(0, 255, (600, 800, 3), np.uint8))
+        e = made(vignette=-60, grain=40)
+        whole = np.asarray(edit.toned(im, e), np.int16)
+        part = np.asarray(edit.toned(im.crop((400, 300, 800, 600)), e, (0.5, 0.5, 1.0, 1.0), (800, 600)), np.int16)
+        self.assertLess(np.abs(whole[310:590, 410:790] - part[10:290, 10:390]).mean(), 1.5)
+
     def test_curve(self):
         line = edit.curve_values([(0, 0), (1, 1)], np.array([0.0, 0.3, 1.0]))
         np.testing.assert_allclose(line, [0.0, 0.3, 1.0])

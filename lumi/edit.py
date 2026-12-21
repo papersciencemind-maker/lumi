@@ -4,20 +4,24 @@ An edit is a dict; the picture on disk is never touched. Order: flip, quarter tu
 tone tables (light, colour, curves), HSL, vibrance, saturation. The "curve" and "hsl" entries are replaced,
 never changed in place, so that copies of an edit stay what they were."""
 import copy
+import functools
 import math
 import os
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
-LIGHT = (("exposure", "Exposure"), ("contrast", "Contrast"), ("highlights", "Highlights"), ("shadows", "Shadows"))
+LIGHT = (("exposure", "Exposure"), ("contrast", "Contrast"), ("highlights", "Highlights"), ("shadows", "Shadows"),
+         ("whites", "Whites"), ("blacks", "Blacks"))
 COLOUR = (("temperature", "Temperature"), ("tint", "Tint"), ("vibrance", "Vibrance"), ("saturation", "Saturation"))
+EFFECTS = (("texture", "Texture"), ("clarity", "Clarity"), ("vignette", "Vignette"), ("grain", "Grain"))
+WHOLE = (0.0, 0.0, 1.0, 1.0)
 CHANNELS = ("rgb", "r", "g", "b")
 STRAIGHT = ((0.0, 0.0), (1.0, 1.0))
 # name, centre of the band in degrees of hue, colour of its button
 BANDS = (("red", 0, "#e5484d"), ("orange", 30, "#f08c2e"), ("yellow", 60, "#e6c229"), ("green", 120, "#3fae5a"),
          ("aqua", 180, "#2bb8c4"), ("blue", 240, "#3b6fe0"), ("purple", 275, "#8a5bd6"), ("magenta", 315, "#d6499c"))
-NEUTRAL = dict({k: 0 for k, _ in LIGHT + COLOUR}, quarter=0, flip_h=False, flip_v=False, angle=0.0, crop=None,
+NEUTRAL = dict({k: 0 for k, _ in LIGHT + COLOUR + EFFECTS}, quarter=0, flip_h=False, flip_v=False, angle=0.0, crop=None,
                curve={}, hsl={})                # curve: {channel: points}, hsl: {band: (hue, sat, lum)}
 FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".png": "PNG", ".webp": "WEBP",
            ".tif": "TIFF", ".tiff": "TIFF", ".bmp": "BMP"}
@@ -85,6 +89,8 @@ def curves(e):
     y = np.clip(y, 0.0, 1.0)
     y = y + e["highlights"] / 100.0 * 0.22 * 6.75 * y * y * (1 - y)
     y = y + e["shadows"] / 100.0 * 0.22 * 6.75 * y * (1 - y) * (1 - y)
+    y = y + e["whites"] / 100.0 * 0.2 * np.clip(y, 0, 1) ** 4          # only near the two ends
+    y = y + e["blacks"] / 100.0 * 0.2 * (1 - np.clip(y, 0, 1)) ** 4
     c = e["contrast"] / 100.0
     if c > 0:
         y = y + c * 0.8 * (y * y * (3 - 2 * y) - y)     # an S curve keeps the ends
@@ -206,11 +212,102 @@ def tones(im, e, strip=1024):
     return out
 
 
-def toned(im, e):
-    """Light, colour, curve and HSL only."""
+# ---- effects: they look at neighbours or at the place in the frame. `covered` says which fractions of the
+# finished picture `im` shows and `full` how large that picture is, so a preview looks like the saved file
+def _blurred(grey, radius):
+    """Gaussian blur; a wide one is worked out on a smaller copy, which looks the same and is far quicker."""
+    k = max(1, int(radius // 4))
+    if k == 1:
+        return grey.filter(ImageFilter.GaussianBlur(radius))
+    small = grey.resize((max(1, grey.width // k), max(1, grey.height // k)), Image.Resampling.BOX)
+    return small.filter(ImageFilter.GaussianBlur(radius / k)).resize(grey.size, Image.Resampling.BILINEAR)
+
+
+def _local_contrast(grey, e, scale, long_side):
+    """What texture (fine detail) and clarity (broad, mid-tones only) add to each pixel's brightness."""
+    a = np.asarray(grey, np.float32)
+    delta = np.zeros(a.shape, np.float32)
+    for key, radius, strength in (("texture", long_side / 900, 1.1), ("clarity", long_side / 60, 0.8)):
+        if not e[key]:
+            continue
+        detail = a - np.asarray(_blurred(grey, max(0.3, radius * scale)), np.float32)
+        detail *= e[key] / 100.0 * strength
+        if key == "clarity":
+            detail *= 1 - (a / 127.5 - 1) ** 2
+        delta += detail
+    return delta
+
+
+@functools.lru_cache(maxsize=1)
+def _noise_tile():
+    return np.random.default_rng(7).integers(0, 256, (2048, 2048), np.uint8)
+
+
+def _grain(size, covered, full, amount):
+    """Speckle tied to places in the picture: the same every time, and as coarse on screen as in the file."""
+    cell = max(1.0, max(full) / 1800)                       # one grain, in picture pixels
+    gw, gh = max(1, int(full[0] / cell)), max(1, int(full[1] / cell))
+    x0, y0, x1, y1 = covered
+    left, top = int(x0 * gw), int(y0 * gh)
+    w, h = max(1, round(x1 * gw) - left), max(1, round(y1 * gh) - top)
+    tile = _noise_tile()
+    piece = tile.take(np.arange(top, top + h) % len(tile), axis=0).take(np.arange(left, left + w) % len(tile), axis=1)
+    noise = Image.fromarray(piece).resize(size, Image.Resampling.BILINEAR)
+    return (np.asarray(noise, np.float32) - 127.5) * (amount / 100.0 * 0.45)
+
+
+def _vignette(size, covered, amount):
+    """(mask from 0 in the middle to the strength at the corners)."""
+    x0, y0, x1, y1 = covered
+    w, h = 256, 256                                         # smooth, so a small mask is enough
+    x = (np.linspace(x0, x1, w, dtype=np.float32) - 0.5) * 2
+    y = (np.linspace(y0, y1, h, dtype=np.float32) - 0.5) * 2
+    r = np.sqrt((x[None, :] ** 2 + y[:, None] ** 2) / 2)
+    t = np.clip((r - 0.3) / 0.7, 0, 1)
+    mask = t * t * (3 - 2 * t) * (abs(amount) / 100.0 * 0.85)
+    return np.asarray(Image.fromarray(mask, "F").resize(size, Image.Resampling.BILINEAR), np.float32)
+
+
+def effects(im, e, covered=WHOLE, full=None):
+    if not any(e[k] for k, _ in EFFECTS):
+        return im
+    if full is None:
+        full = (im.width / (covered[2] - covered[0]), im.height / (covered[3] - covered[1]))
+    scale = im.width / max(1.0, (covered[2] - covered[0]) * full[0])      # pixels of `im` per picture pixel
+    alpha = im.getchannel("A") if im.mode == "RGBA" else None
+    rgb = im.convert("RGB")
+    out = np.array(rgb)
+    delta = None
+    if e["texture"] or e["clarity"]:
+        delta = _local_contrast(rgb.convert("L"), e, scale, max(full))
+    if e["grain"]:
+        grain = _grain(im.size, covered, full, e["grain"])
+        delta = grain if delta is None else delta + grain
+    if delta is not None:
+        delta = np.rint(delta).astype(np.int16)
+    q = None
+    if e["vignette"]:                                        # in 1/256 steps: whole numbers are quicker
+        q = (_vignette(im.size, covered, e["vignette"]) * 256).astype(np.uint16)
+    for i in range(3):                                       # one channel at a time: less memory
+        c = out[:, :, i].astype(np.int16)
+        if delta is not None:
+            c += delta
+            np.clip(c, 0, 255, out=c)
+        if q is not None:
+            c = c.astype(np.uint16)
+            c = c + (((255 - c) * q) >> 8) if e["vignette"] > 0 else (c * (256 - q)) >> 8
+        out[:, :, i] = c
+    done = Image.fromarray(out, "RGB")
+    if alpha:
+        done.putalpha(alpha)
+    return done
+
+
+def toned(im, e, covered=WHOLE, full=None):
+    """Everything except the geometry."""
     if any(e[k] for k, _ in LIGHT + COLOUR) or e["curve"] or e["hsl"]:
-        return tones(im, e)
-    return im
+        im = tones(im, e)
+    return effects(im, e, covered, full)
 
 
 def render(im, e, crop=True, fast=False):
