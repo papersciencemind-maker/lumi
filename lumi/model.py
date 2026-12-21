@@ -51,6 +51,35 @@ def zoom_at(offset, pointer, old, new):
     return pointer - (pointer - offset) * (new / old)
 
 
+# ---- the points of a tone curve, x and y from 0 to 1
+def add_point(points, x, y, near=0.04):
+    """(new points, index of the one to drag): an existing point close to x, or a new one."""
+    pts = [tuple(p) for p in points]
+    for i, (px, py) in enumerate(pts):
+        if abs(px - x) <= near:
+            return pts, i
+    pts.append((min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)))
+    pts.sort()
+    return pts, pts.index((min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)))
+
+
+def move_point(points, index, x, y, gap=0.02):
+    """Move one point; it cannot pass its neighbours."""
+    pts = [tuple(p) for p in points]
+    low = pts[index - 1][0] + gap if index > 0 else 0.0
+    high = pts[index + 1][0] - gap if index < len(pts) - 1 else 1.0
+    pts[index] = (min(max(x, low), high), min(max(y, 0.0), 1.0))
+    return pts
+
+
+def remove_point(points, index):
+    """The two end points stay."""
+    pts = [tuple(p) for p in points]
+    if 0 < index < len(pts) - 1:
+        del pts[index]
+    return pts
+
+
 # ---- the crop frame, in fractions of the picture: [x, y, width, height]
 MIN_CROP = 0.04
 

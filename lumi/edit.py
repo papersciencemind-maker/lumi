@@ -1,21 +1,30 @@
 """Changing a picture: tones and colour with NumPy, turning and cutting with Pillow. No window needed.
 
-An edit is a dict; the picture on disk is never touched. Order: flip, quarter turns, straighten, crop, tones."""
+An edit is a dict; the picture on disk is never touched. Order: flip, quarter turns, straighten, crop, then
+tone tables (light, colour, curves), HSL, vibrance, saturation. The "curve" and "hsl" entries are replaced,
+never changed in place, so that copies of an edit stay what they were."""
+import copy
 import math
 import os
 
 import numpy as np
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageFilter
 
 LIGHT = (("exposure", "Exposure"), ("contrast", "Contrast"), ("highlights", "Highlights"), ("shadows", "Shadows"))
 COLOUR = (("temperature", "Temperature"), ("tint", "Tint"), ("vibrance", "Vibrance"), ("saturation", "Saturation"))
-NEUTRAL = dict({k: 0 for k, _ in LIGHT + COLOUR}, quarter=0, flip_h=False, flip_v=False, angle=0.0, crop=None)
+CHANNELS = ("rgb", "r", "g", "b")
+STRAIGHT = ((0.0, 0.0), (1.0, 1.0))
+# name, centre of the band in degrees of hue, colour of its button
+BANDS = (("red", 0, "#e5484d"), ("orange", 30, "#f08c2e"), ("yellow", 60, "#e6c229"), ("green", 120, "#3fae5a"),
+         ("aqua", 180, "#2bb8c4"), ("blue", 240, "#3b6fe0"), ("purple", 275, "#8a5bd6"), ("magenta", 315, "#d6499c"))
+NEUTRAL = dict({k: 0 for k, _ in LIGHT + COLOUR}, quarter=0, flip_h=False, flip_v=False, angle=0.0, crop=None,
+               curve={}, hsl={})                # curve: {channel: points}, hsl: {band: (hue, sat, lum)}
 FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".png": "PNG", ".webp": "WEBP",
            ".tif": "TIFF", ".tiff": "TIFF", ".bmp": "BMP"}
 
 
 def neutral():
-    return dict(NEUTRAL)
+    return copy.deepcopy(NEUTRAL)
 
 
 def is_neutral(e):
@@ -105,15 +114,88 @@ def _vibrance(rgb, amount):
     return Image.fromarray(out, "RGB")
 
 
+# ---- the tone curve: points (x, y) from 0 to 1, joined smoothly without overshooting
+def curve_values(points, x):
+    px = np.array([p[0] for p in points], np.float64)
+    py = np.array([p[1] for p in points], np.float64)
+    if len(px) < 2:
+        return np.asarray(x, np.float64)
+    h = np.diff(px)
+    slope = np.diff(py) / h
+    m = np.concatenate(([slope[0]], (slope[:-1] + slope[1:]) / 2, [slope[-1]]))
+    for i, d in enumerate(slope):                          # Fritsch-Carlson: keep each piece monotone
+        if d == 0:
+            m[i] = m[i + 1] = 0
+            continue
+        a, b = max(m[i] / d, 0.0), max(m[i + 1] / d, 0.0)
+        k = math.hypot(a, b)
+        if k > 3:
+            a, b = a * 3 / k, b * 3 / k
+        m[i], m[i + 1] = a * d, b * d
+    x = np.clip(np.asarray(x, np.float64), px[0], px[-1])
+    i = np.clip(np.searchsorted(px, x, side="right") - 1, 0, len(h) - 1)
+    t = (x - px[i]) / h[i]
+    y = (py[i] * (1 + 2 * t) * (1 - t) ** 2 + m[i] * h[i] * t * (1 - t) ** 2
+         + py[i + 1] * t * t * (3 - 2 * t) + m[i + 1] * h[i] * t * t * (t - 1))
+    return np.clip(y, 0.0, 1.0)
+
+
+def apply_curves(tables, curve):
+    """Lay the all-colour curve, then each channel's own, over the three tone tables."""
+    def lut(name):
+        points = curve.get(name)
+        if not points:
+            return None
+        return (curve_values(points, np.arange(256) / 255.0) * 255 + 0.5).astype(np.uint8)
+    every = lut("rgb")
+    out = []
+    for table, name in zip(tables, CHANNELS[1:]):
+        if every is not None:
+            table = every[table]
+        own = lut(name)
+        out.append(own[table] if own is not None else table)
+    return out
+
+
+# ---- HSL: one band of hues at a time, worked out once on a colour cube that Pillow then looks every pixel up in
+CUBE = 33
+
+
+def hsl_cube(hsl):
+    """A Color3DLUT for the settings; bands blend into each other, greys are left alone."""
+    centres = [c for _, c, _ in BANDS]
+    values = np.array([hsl.get(name, (0, 0, 0)) for name, _, _ in BANDS], np.float32) / 100.0
+    steps = np.linspace(0, 1, CUBE, dtype=np.float32)
+    b, g, r = np.meshgrid(steps, steps, steps, indexing="ij")       # red changes fastest
+    v = np.maximum(np.maximum(r, g), b)
+    spread = v - np.minimum(np.minimum(r, g), b)
+    s = np.where(v > 0, spread / np.maximum(v, 1e-6), 0)
+    d = np.maximum(spread, 1e-6)
+    hue = np.where(v == r, ((g - b) / d) % 6, np.where(v == g, (b - r) / d + 2, (r - g) / d + 4)) * 60
+    hue = np.where(spread > 0, hue, 0)
+    shift, sat, lum = (np.interp(hue, centres, values[:, i], period=360).astype(np.float32) for i in range(3))
+    hue = (hue + 30 * shift) % 360
+    v = np.clip(v * (1 + 0.5 * lum * s), 0, 1)
+    s = np.clip(s * (1 + sat), 0, 1)
+    out = np.empty((CUBE, CUBE, CUBE, 3), np.float32)
+    for i, n in enumerate((5, 3, 1)):
+        k = (n + hue / 60) % 6
+        out[..., i] = v - v * s * np.clip(np.minimum(k, 4 - k), 0, 1)
+    return ImageFilter.Color3DLUT(CUBE, out.ravel())
+
+
 def tones(im, e, strip=1024):
     """A new image with the light and colour settings applied; transparency is kept."""
-    table = np.concatenate(curves(e)).tolist()
+    table = np.concatenate(apply_curves(curves(e), e["curve"])).tolist()
     sat, vib = e["saturation"] / 100.0, e["vibrance"] / 100.0
+    cube = hsl_cube(e["hsl"]) if e["hsl"] else None
     out = Image.new(im.mode, im.size)
     for top in range(0, im.height, strip):          # in strips: large photos need little extra memory
         part = im.crop((0, top, im.width, min(im.height, top + strip)))
         alpha = part.getchannel("A") if part.mode == "RGBA" else None
         rgb = part.convert("RGB").point(table)
+        if cube:
+            rgb = rgb.filter(cube)
         if vib:
             rgb = _vibrance(rgb, vib)
         if sat:
@@ -127,7 +209,7 @@ def tones(im, e, strip=1024):
 def render(im, e, crop=True, fast=False):
     """fast: for the preview while a slider moves."""
     out = geometry(im, e, crop, fast)
-    if any(e[k] for k, _ in LIGHT + COLOUR):
+    if any(e[k] for k, _ in LIGHT + COLOUR) or e["curve"] or e["hsl"]:
         out = tones(out, e)
     return out
 

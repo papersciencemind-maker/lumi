@@ -20,4 +20,5 @@ does the zooming and panning (GTK 4).
 Press E (or the pencil). Light, colour, crop, straighten, turn and flip, shown as you drag. The file is
 never changed: **Save copy** (Ctrl+S) writes `name-edited.jpg` beside it. Hold **B** to see the original, or press **Y** for side by side.
 Double-click a slider to reset it; drag the panel's left edge to resize it.
+Tick **Advanced editing** for the histogram, the tone curve (all, red, green, blue) and HSL.
 Drawing on pictures is not there yet.

@@ -39,6 +39,19 @@ CSS = b"""
 .lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
 .lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
 .lumi-grip { min-width: 7px; }
+.lumi-side .linked > button { min-width: 0; padding-left: 4px; padding-right: 4px; }
+.lumi-side .lumi-foot button { min-width: 0; padding-left: 4px; padding-right: 4px; }
+.lumi-side .lumi-dot { min-width: 20px; min-height: 20px; padding: 0; border-radius: 999px; background-image: none; border: 2px solid transparent; box-shadow: none; }
+.lumi-side .lumi-dot:checked { border-color: @theme_fg_color; }
+.lumi-side .lumi-dot.changed { box-shadow: 0 4px 0 -1px alpha(currentColor, 0.55); }
+.lumi-side .lumi-red, .lumi-side .lumi-red:checked, .lumi-side .lumi-red:hover { background-color: #e5484d; }
+.lumi-side .lumi-orange, .lumi-side .lumi-orange:checked, .lumi-side .lumi-orange:hover { background-color: #f08c2e; }
+.lumi-side .lumi-yellow, .lumi-side .lumi-yellow:checked, .lumi-side .lumi-yellow:hover { background-color: #e6c229; }
+.lumi-side .lumi-green, .lumi-side .lumi-green:checked, .lumi-side .lumi-green:hover { background-color: #3fae5a; }
+.lumi-side .lumi-aqua, .lumi-side .lumi-aqua:checked, .lumi-side .lumi-aqua:hover { background-color: #2bb8c4; }
+.lumi-side .lumi-blue, .lumi-side .lumi-blue:checked, .lumi-side .lumi-blue:hover { background-color: #3b6fe0; }
+.lumi-side .lumi-purple, .lumi-side .lumi-purple:checked, .lumi-side .lumi-purple:hover { background-color: #8a5bd6; }
+.lumi-side .lumi-magenta, .lumi-side .lumi-magenta:checked, .lumi-side .lumi-magenta:hover { background-color: #d6499c; }
 .lumi-tag { background: alpha(black, 0.55); color: white; border-radius: 999px; padding: 2px 10px; margin: 8px; font-size: 0.85em; }
 .lumi-side .lumi-scale { padding: 2px 0 0 0; }
 """
@@ -234,6 +247,7 @@ class Window(Gtk.ApplicationWindow):
         self.index = index
         path = self.paths[index]
         self.original = None
+        self.panel.set_histogram(None)
         self._reset_tools()
         near = [path] + [self.paths[i] for i in (index + 1, index - 1) if 0 <= i < len(self.paths)]
         self.loader.want(near)
@@ -261,7 +275,7 @@ class Window(Gtk.ApplicationWindow):
         self.view.show_picture(picture)
         self._say("" if picture else "Could not open this picture.\nThe file may be damaged or of an unsupported kind.")
         self._reset_tools()
-        if not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)):
+        if self.show_edit or not edit.is_neutral(self.edits.get(path, edit.NEUTRAL)):
             self.refresh()
         self._sync()
 
@@ -328,6 +342,8 @@ class Window(Gtk.ApplicationWindow):
             self.crop_mode(False)
             self.side_by_side(False)
         self._sync_panel()
+        if on:
+            self.refresh()
 
     # ---- editing
     def _editable(self):
@@ -363,6 +379,21 @@ class Window(Gtk.ApplicationWindow):
         e = self._edit()
         e[key] = value
         self._changed()
+
+    def set_curve(self, channel, points):
+        if not self._editable():
+            return
+        e = self._edit()
+        curve = {k: v for k, v in e["curve"].items() if k != channel}
+        if points:
+            curve[channel] = points
+        e["curve"] = curve
+        self._changed()
+
+    def set_hsl(self, hsl):
+        if self._editable():
+            self._edit()["hsl"] = hsl
+            self._changed()
 
     def turn(self, direction):
         if self._editable():
@@ -465,30 +496,37 @@ class Window(Gtk.ApplicationWindow):
             return
         path, original = self.current(), self.original
         e = self.edits.get(path, edit.NEUTRAL)
-        if self.comparing or (edit.is_neutral(e) and not self.cropping):
+        plain = self.comparing or (edit.is_neutral(e) and not self.cropping)
+        if plain:
             self.view.set_preview(path, original.texture, original.width, original.height)
-            return
+            if not (self.show_edit and self.panel.advanced.get_active()):
+                return                  # otherwise the worker still counts the histogram
         if self.rendering:
             self.dirty = True
             return
         self.rendering, self.dirty = True, False
-        self.worker.submit(self._render, path, original, dict(e), not self.cropping)
+        self.worker.submit(self._render, path, original, dict(e), not self.cropping, plain)
 
-    def _render(self, path, original, e, crop):
-        texture = None
+    def _render(self, path, original, e, crop, plain):
+        texture = histogram = None
         try:
             if not self.source or self.source[0] != path:
                 small = loading.pixels(path)
                 small.thumbnail((PREVIEW, PREVIEW))
                 self.source = (path, small)
-            texture = loading.texture_from_image(edit.render(self.source[1], e, crop, fast=True))
+            shown = self.source[1] if plain else edit.render(self.source[1], e, crop, fast=True)
+            histogram = shown.histogram()
+            if not plain:
+                texture = loading.texture_from_image(shown)
         except Exception as error:
             print(f"lumi: preview failed: {error}")
-        GLib.idle_add(self._rendered, path, original, e, crop, texture)
+        GLib.idle_add(self._rendered, path, original, e, crop, texture, histogram)
 
-    def _rendered(self, path, original, e, crop, texture):
+    def _rendered(self, path, original, e, crop, texture, histogram):
         self.rendering = False
         current = path == self.current() and self.original is original
+        if current and histogram:
+            self.panel.set_histogram(histogram)
         if current and texture and not self.comparing and crop != self.cropping:
             size = edit.output_size if crop else edit.frame_size
             self.view.set_preview(path, texture, *size(original.width, original.height, e))

@@ -2,6 +2,7 @@
 from gi.repository import Gdk, Gtk, Pango
 
 from . import edit, info
+from .graphs import Curve, Histogram
 
 RATIOS = ("Free", "Original", "1:1", "4:3", "3:2", "16:9", "5:4")
 
@@ -42,17 +43,29 @@ class Panel(Gtk.Box):
         body.append(self.details)
         self.tools = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         body.append(self.tools)
+        self.advanced = Gtk.CheckButton(label="Advanced editing", active=bool(info.load_settings().get("advanced")))
+        self.advanced.set_focus_on_click(False)
+        self.advanced.connect("toggled", self._advanced_toggled)
+        self.tools.append(self.advanced)
+        self.histogram = Histogram()
+        self.tools.append(self.histogram)
         for title, keys in (("Light", edit.LIGHT), ("Colour", edit.COLOUR)):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=8)
             for key, label in keys:
-                box.append(self._slider(key, label, -100, 100, 1))
+                box.append(self._main_slider(key, label, -100, 100, 1))
             self.tools.append(section(title, box))
+        self.curve_section = section("Curve", self._curve())
+        self.hsl_section = section("HSL", self._hsl())
+        self.tools.append(self.curve_section)
+        self.tools.append(self.hsl_section)
         self.tools.append(section("Crop and turn", self._geometry()))
+        self._show_advanced()
         scroller = Gtk.ScrolledWindow(child=body, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.append(scroller)
 
         self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=12,
                               margin_start=14, margin_end=14)
+        self.footer.add_css_class("lumi-foot")
         row = Gtk.Box(spacing=8, homogeneous=True)
         compare = plain_button("Hold: original", tip="Hold to see the picture as it was (B)")
         press = Gtk.GestureClick()
@@ -78,7 +91,99 @@ class Panel(Gtk.Box):
         self.footer.append(self.save_button)
         self.append(self.footer)
 
-    def _slider(self, key, label, low, high, step):
+    def _main_slider(self, key, label, low, high, step):
+        def changed(v):
+            self.owner.set_value(key, v)
+        box, self.sliders[key] = self._slider(key, label, low, high, step, changed)
+        return box
+
+    def _show_advanced(self):
+        on = self.advanced.get_active()
+        for widget in (self.histogram, self.curve_section, self.hsl_section):
+            widget.set_visible(on)
+
+    def _advanced_toggled(self, *_):
+        info.save_setting("advanced", self.advanced.get_active())
+        self._show_advanced()
+        self.owner.refresh()                       # the histogram needs a picture to count
+
+    def set_histogram(self, histogram):
+        self.histogram.set_histogram(histogram)
+        self.curve.set_histogram(histogram)
+
+    def _curve(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        row = Gtk.Box(homogeneous=True)
+        row.add_css_class("linked")
+        first = None
+        self.curve = Curve(lambda channel, points: self.loading or self.owner.set_curve(channel, points))
+        for channel, label in zip(edit.CHANNELS, ("All", "Red", "Green", "Blue")):
+            b = Gtk.ToggleButton(label=label, active=channel == "rgb")
+            b.set_focus_on_click(False)
+            if first:
+                b.set_group(first)
+            first = first or b
+            b.connect("toggled", lambda b, c=channel: b.get_active() and self.curve.set_channel(c))
+            row.append(b)
+        box.append(row)
+        box.append(self.curve)
+        box.set_tooltip_text("Click to add a point, drag to bend. Right-click a point to remove it")
+        return box
+
+    def _hsl(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=8)
+        dots = Gtk.Box(homogeneous=True)
+        self.band = edit.BANDS[0][0]
+        self.hsl_values = {}
+        self.dots = {}
+        first = None
+        for name, _centre, colour in edit.BANDS:
+            b = Gtk.ToggleButton(tooltip_text=name.capitalize(), halign=Gtk.Align.CENTER, active=first is None)
+            b.add_css_class("lumi-dot")
+            b.add_css_class("lumi-" + name)
+            b.set_focus_on_click(False)
+            if first:
+                b.set_group(first)
+            first = first or b
+            b.connect("toggled", lambda b, n=name: b.get_active() and self._pick_band(n))
+            dots.append(b)
+            self.dots[name] = b
+        box.append(dots)
+        self.band_label = Gtk.Label(xalign=0, margin_top=4)
+        self.band_label.add_css_class("lumi-key")
+        self.band_label.add_css_class("dim-label")
+        box.append(self.band_label)
+        self.hsl_sliders = []
+        for i, label in enumerate(("Hue", "Saturation", "Luminance")):
+            def changed(v, i=i):
+                values = list(self.hsl_values.get(self.band, (0, 0, 0)))
+                values[i] = v
+                values = tuple(values)
+                if any(values):
+                    self.hsl_values[self.band] = values
+                else:
+                    self.hsl_values.pop(self.band, None)
+                self._mark_dots()
+                self.owner.set_hsl(dict(self.hsl_values))
+            row, scale = self._slider("hsl", label, -100, 100, 1, changed)
+            box.append(row)
+            self.hsl_sliders.append(scale)
+        self._pick_band(self.band)
+        return box
+
+    def _pick_band(self, name):
+        self.band = name
+        self.band_label.set_label(name.capitalize() + " tones")
+        was, self.loading = self.loading, True
+        for scale, v in zip(self.hsl_sliders, self.hsl_values.get(name, (0, 0, 0))):
+            scale.set_value(v)
+        self.loading = was
+
+    def _mark_dots(self):
+        for name, dot in self.dots.items():
+            (dot.add_css_class if name in self.hsl_values else dot.remove_css_class)("changed")
+
+    def _slider(self, key, label, low, high, step, on_change):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         top = Gtk.Box()
         name = Gtk.Label(label=label, xalign=0, hexpand=True)
@@ -98,7 +203,7 @@ class Panel(Gtk.Box):
             v = int(v) if key != "angle" else v
             value.set_label(f"{v:+}°" if key == "angle" and v else f"{v:+}" if v else "0")
             if not self.loading:
-                self.owner.set_value(key, v)
+                on_change(v)
         scale.connect("value-changed", changed)
         twice = Gtk.GestureClick()                       # double-click the name: back to zero
         twice.connect("pressed", lambda _g, n, *_: n == 2 and scale.set_value(0))
@@ -134,8 +239,7 @@ class Panel(Gtk.Box):
         scale.add_controller(wheel)
         box.append(top)
         box.append(scale)
-        self.sliders[key] = scale
-        return box
+        return box, scale
 
     def _geometry(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
@@ -149,7 +253,7 @@ class Panel(Gtk.Box):
         turns.append(plain_button(icon="object-flip-vertical-symbolic", tip="Flip top ↔ bottom",
                                   clicked=lambda: self.owner.flip(False)))
         box.append(turns)
-        box.append(self._slider("angle", "Straighten", -45, 45, 0.5))
+        box.append(self._main_slider("angle", "Straighten", -45, 45, 0.5))
         row = Gtk.Box(spacing=6)
         self.ratio = Gtk.DropDown.new_from_strings(list(RATIOS))
         self.ratio.set_hexpand(True)
@@ -176,6 +280,10 @@ class Panel(Gtk.Box):
         self.loading = True
         for key, scale in self.sliders.items():
             scale.set_value(values[key])
+        self.curve.show_curves(values["curve"])
+        self.hsl_values = dict(values["hsl"])
+        self._mark_dots()
+        self._pick_band(self.band)
         self.loading = False
 
     def set_side_state(self, on):

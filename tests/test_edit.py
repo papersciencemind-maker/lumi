@@ -73,6 +73,32 @@ class EditTest(unittest.TestCase):
             self.assertTrue(edit.copy_name(src).endswith("a-edited-2.jpg"))
             self.assertTrue(edit.copy_name(os.path.join(d, "x.gif")).endswith("x-edited.png"))
 
+    def test_curve(self):
+        line = edit.curve_values([(0, 0), (1, 1)], np.array([0.0, 0.3, 1.0]))
+        np.testing.assert_allclose(line, [0.0, 0.3, 1.0])
+        y = edit.curve_values([(0, 0), (0.25, 0.6), (0.3, 0.62), (1, 1)], np.linspace(0, 1, 200))
+        self.assertTrue(np.all(np.diff(y) >= -1e-9))          # never turns back
+        out = edit.render(self.im, made(curve={"rgb": [(0, 0), (0.5, 0.75), (1, 1)]}))
+        self.assertGreater(self.px(out, 45, 5)[1], 120)
+        red = edit.render(self.im, made(curve={"r": [(0, 0), (1, 0.5)]}))
+        self.assertEqual(self.px(red, 5, 5)[1], 80)
+        self.assertLess(self.px(red, 5, 5)[0], 110)
+
+    def test_hsl_touches_only_its_band(self):
+        out = edit.render(self.im, made(hsl={"red": (0, -100, 0)}))
+        left, right = self.px(out, 5, 5), self.px(out, 45, 5)
+        self.assertLess(max(left) - min(left), 45)            # the reddish half went grey
+        for a, b in zip(right, (40, 120, 180)):               # the blue half stayed
+            self.assertLess(abs(a - b), 4)
+        self.assertEqual(edit.neutral()["hsl"], {})
+
+    def test_points(self):
+        pts, i = model.add_point(edit.STRAIGHT, 0.5, 0.7)
+        self.assertEqual((len(pts), i), (3, 1))
+        self.assertEqual(model.move_point(pts, 1, 2.0, -1.0)[1], (0.98, 0.0))
+        self.assertEqual(len(model.remove_point(pts, 0)), 3)
+        self.assertEqual(len(model.remove_point(pts, 1)), 2)
+
     def test_crop_frame(self):
         r = model.centred_crop(1.0, 600, 400)
         self.assertAlmostEqual(r[2] * 600, r[3] * 400)
