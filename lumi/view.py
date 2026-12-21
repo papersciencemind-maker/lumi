@@ -30,6 +30,8 @@ class ImageView(Gtk.Widget):
         super().__init__(hexpand=True, vexpand=True, focusable=True)
         self.set_overflow(Gtk.Overflow.HIDDEN)
         self.picture = self.texture = None
+        self.twin = None               # a view that shows the original beside this one
+        self.lead = None               # set on that twin: it follows the zoom and position of this one
         self.turns = 0                 # quarter turns, view only
         self.fit = True
         self.crop = self.crop_lock = None      # crop frame in fractions, and locked width/height of those
@@ -61,6 +63,18 @@ class ImageView(Gtk.Widget):
         pinch.connect("scale-changed", self._pinch)
         self.add_controller(pinch)
 
+    def _redraw(self):
+        self.queue_draw()
+        if self.twin:
+            self.twin.queue_draw()
+
+    def _follow(self):
+        lead = self.lead
+        self.turns = lead.turns
+        same = lead.picture and (lead.picture.width, lead.picture.height) == (self.picture.width, self.picture.height)
+        self.zoom = lead.zoom if same else self._fit_zoom()
+        self.ox, self.oy = (lead.ox, lead.oy) if same else (0.0, 0.0)
+
     # ---- what is shown
     def show_picture(self, picture):
         self._stop_animation()
@@ -75,7 +89,7 @@ class ImageView(Gtk.Widget):
             if picture.animation:
                 self._anim_iter = picture.animation.get_iter(None)
                 self._next_frame()
-        self.queue_draw()
+        self._redraw()
         self.emit("zoom-changed")
 
     def set_preview(self, path, texture, width, height):
@@ -90,7 +104,7 @@ class ImageView(Gtk.Widget):
             self.fit = True
             self.zoom = self.target = self._fit_zoom()
             self.emit("zoom-changed")
-        self.queue_draw()
+        self._redraw()
 
     def set_crop(self, rect, lock=None):
         entering = self.crop is None
@@ -101,7 +115,7 @@ class ImageView(Gtk.Widget):
             self.fit = True
             self.zoom = self.target = self._fit_zoom()
             self.emit("zoom-changed")
-        self.queue_draw()
+        self._redraw()
 
     def _next_frame(self):
         delay = self._anim_iter.get_delay_time()
@@ -111,7 +125,7 @@ class ImageView(Gtk.Widget):
         def step():
             self._anim_iter.advance(None)
             self.texture = texture_from(self._anim_iter.get_pixbuf().copy())
-            self.queue_draw()
+            self._redraw()
             self._next_frame()
             return False
         self._anim = GLib.timeout_add(max(20, delay), step)
@@ -203,7 +217,7 @@ class ImageView(Gtk.Widget):
         self.oy = zoom_at(self.oy, self.anchor[1], self.zoom, zoom)
         self.zoom = zoom
         self._clamp()
-        self.queue_draw()
+        self._redraw()
         self.emit("zoom-changed")
 
     def rotate(self):
@@ -217,6 +231,8 @@ class ImageView(Gtk.Widget):
     def do_snapshot(self, snapshot):
         if not self.texture:
             return
+        if self.lead:
+            self._follow()
         s = self.zoom * self._unit()
         w, h = self.picture.width * s, self.picture.height * s
         u = self._unit()
@@ -302,7 +318,7 @@ class ImageView(Gtk.Widget):
             self.ox -= dx
             self.oy -= dy
             self._clamp()
-            self.queue_draw()
+            self._redraw()
             return True
         step = dy / 100.0 if smooth else dy
         self.zoom_by(1.2 ** -step, self._from_middle(*self.pointer))
@@ -321,13 +337,13 @@ class ImageView(Gtk.Widget):
             if self._handle:
                 _x, _y, pw, ph = self._picture_box()
                 self.crop = move_crop(self._crop0, self._handle, dx / pw, dy / ph, self.crop_lock)
-                self.queue_draw()
+                self._redraw()
                 self.emit("crop-changed")
             return
         if self.picture:
             self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
             self._clamp()
-            self.queue_draw()
+            self._redraw()
 
     def _drag_end(self, *_):
         self._handle = None

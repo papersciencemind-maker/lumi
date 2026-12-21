@@ -1,5 +1,5 @@
 """The panel on the right: the editing tools, with the file's details folded in."""
-from gi.repository import Gtk, Pango
+from gi.repository import Gdk, Gtk, Pango
 
 from . import edit, info
 
@@ -24,7 +24,7 @@ class Panel(Gtk.Box):
     """`owner` is the window: it keeps the edit and draws the result."""
 
     def __init__(self, owner):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, width_request=272)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("lumi-side")
         self.owner = owner
         self.loading = False
@@ -33,11 +33,7 @@ class Panel(Gtk.Box):
         head = Gtk.Box(spacing=8, margin_top=10, margin_bottom=6, margin_start=14, margin_end=12)
         self.title = Gtk.Label(xalign=0, hexpand=True)
         self.title.add_css_class("lumi-title")
-        self.info_button = Gtk.ToggleButton(label="?", tooltip_text="File details (I)", action_name="win.info")
-        self.info_button.add_css_class("lumi-round")
-        self.info_button.set_focus_on_click(False)
         head.append(self.title)
-        head.append(self.info_button)
         self.append(head)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=2, margin_bottom=14,
@@ -66,16 +62,20 @@ class Panel(Gtk.Box):
         press.connect("cancel", lambda *_: owner.compare(False))
         compare.add_controller(press)
         self.reset_button = plain_button("Reset", tip="Undo all changes to this picture", clicked=owner.reset_edit)
+        self.side_button = Gtk.ToggleButton(label="Side by side", tooltip_text="Original and edited together (Y)")
+        self.side_button.set_focus_on_click(False)
+        self.side_button.connect("toggled", lambda b: self.loading or owner.side_by_side(b.get_active()))
         row.append(compare)
-        row.append(self.reset_button)
+        row.append(self.side_button)
         row2 = Gtk.Box(spacing=8, homogeneous=True)
         self.save_button = plain_button("Save copy", tip="Save next to the original (Ctrl+S)", clicked=owner.save_copy)
         self.save_button.add_css_class("suggested-action")
         self.save_as_button = plain_button("Save as…", clicked=owner.save_as)
-        row2.append(self.save_button)
+        row2.append(self.reset_button)
         row2.append(self.save_as_button)
         self.footer.append(row)
         self.footer.append(row2)
+        self.footer.append(self.save_button)
         self.append(self.footer)
 
     def _slider(self, key, label, low, high, step):
@@ -104,6 +104,34 @@ class Panel(Gtk.Box):
         twice.connect("pressed", lambda _g, n, *_: n == 2 and scale.set_value(0))
         top.add_controller(twice)
         top.set_tooltip_text("Double-click the name to reset")
+        # double-click on the slider itself: back to zero
+        knob = Gtk.GestureClick()
+        knob.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def pressed(gesture, n, *_):
+            if n == 2:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                scale.set_value(0)
+        knob.connect("pressed", pressed)
+        scale.add_controller(knob)
+
+        # the wheel: small even steps (GTK's own jumps ten at a time, a fresh picture for each)
+        wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
+        wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        turned = [0.0]
+
+        def scrolled(ctl, dx, dy):
+            notches = (dx if abs(dx) > abs(dy) else -dy)
+            if ctl.get_unit() == Gdk.ScrollUnit.SURFACE:
+                notches /= 30.0
+            turned[0] += notches
+            whole = int(turned[0])
+            if whole:
+                turned[0] -= whole
+                scale.set_value(scale.get_value() + whole * (0.5 if key == "angle" else 2))
+            return True
+        wheel.connect("scroll", scrolled)
+        scale.add_controller(wheel)
         box.append(top)
         box.append(scale)
         self.sliders[key] = scale
@@ -148,6 +176,11 @@ class Panel(Gtk.Box):
         self.loading = True
         for key, scale in self.sliders.items():
             scale.set_value(values[key])
+        self.loading = False
+
+    def set_side_state(self, on):
+        self.loading = True
+        self.side_button.set_active(on)
         self.loading = False
 
     def set_crop_state(self, on, fresh=False):

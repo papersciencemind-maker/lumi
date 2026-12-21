@@ -9,6 +9,15 @@ from .panel import Panel
 from .view import ImageView
 
 PREVIEW = 1600          # long side of the picture the sliders work on
+PANEL_MIN, PANEL_MAX = 250, 480
+
+
+def panel_has_window_buttons():
+    """MacMint's menu bar shows close / minimise / maximise and the title of a maximised window."""
+    source = Gio.SettingsSchemaSource.get_default()
+    if not source.lookup("org.cinnamon", True):
+        return False
+    return any(":macmint-menubar@macmint:" in a for a in Gio.Settings.new("org.cinnamon").get_strv("enabled-applets"))
 
 CSS = b"""
 .lumi-stage { background-color: alpha(black, 0.04); }
@@ -27,8 +36,11 @@ CSS = b"""
 .lumi-side .lumi-section { font-weight: 600; }
 .lumi-side .lumi-key { font-size: 0.82em; }
 .lumi-side .lumi-title { font-weight: 700; font-size: 1.08em; }
-.lumi-side .lumi-round { border-radius: 999px; min-width: 26px; min-height: 26px; padding: 0; font-weight: 700; }
-.lumi-side .lumi-scale { padding: 2px 0 0 0; margin: 0 -6px; }
+.lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
+.lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
+.lumi-grip { min-width: 7px; }
+.lumi-tag { background: alpha(black, 0.55); color: white; border-radius: 999px; padding: 2px 10px; margin: 8px; font-size: 0.85em; }
+.lumi-side .lumi-scale { padding: 2px 0 0 0; }
 """
 
 
@@ -90,6 +102,26 @@ class Window(Gtk.ApplicationWindow):
         stage = Gtk.Overlay(child=self.view)
         stage.add_css_class("lumi-stage")
         stage.add_overlay(self.message)
+        stage.set_hexpand(True)
+
+        # side by side: the original in a second view that follows the first
+        self.before = ImageView()
+        self.before.set_can_target(False)
+        self.before.lead = self.view
+
+        def tag(text):
+            label = Gtk.Label(label=text, halign=Gtk.Align.START, valign=Gtk.Align.START, can_target=False)
+            label.add_css_class("lumi-tag")
+            return label
+        self.before_stage = Gtk.Overlay(child=self.before, hexpand=True, visible=False)
+        self.before_stage.add_css_class("lumi-stage")
+        self.before_stage.add_overlay(tag("Original"))
+        self.after_tag = tag("Edited")
+        self.after_tag.set_visible(False)
+        stage.add_overlay(self.after_tag)
+        self.stages = Gtk.Box(spacing=2, vexpand=True)
+        self.stages.append(self.before_stage)
+        self.stages.append(stage)
 
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._tile_setup)
@@ -122,22 +154,44 @@ class Window(Gtk.ApplicationWindow):
         status.add_css_class("lumi-status")
         status.set_start_widget(self.count_label)
         status.set_center_widget(self.facts_label)
-        status.set_end_widget(self.strip_button)
+        self.info_button = Gtk.ToggleButton(label="?", tooltip_text="File details (I)", action_name="win.info",
+                                            valign=Gtk.Align.CENTER)
+        self.info_button.add_css_class("lumi-round")
+        self.info_button.set_focus_on_click(False)
+        ends = Gtk.Box()
+        ends.append(self.info_button)
+        ends.append(self.strip_button)
+        status.set_end_widget(ends)
 
         self.bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.bottom.add_css_class("lumi-bottom")
         self.bottom.append(self.strip_revealer)
         self.bottom.append(status)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-        box.append(stage)
+        box.append(self.stages)
         box.append(self.bottom)
 
         # the panel on the right: editing tools and, on request, the file's details
         self.show_info = bool(info.load_settings().get("sidebar", False))
         self.show_edit = False
         self.panel = Panel(self)
-        self.side_revealer = Gtk.Revealer(child=self.panel, transition_duration=180,
+        grip = Gtk.Box()                              # drag the panel's edge to make it narrower or wider
+        grip.add_css_class("lumi-grip")
+        grip.set_cursor(Gdk.Cursor.new_from_name("col-resize"))
+        pull = Gtk.GestureDrag()
+        pull.connect("drag-update", self._resize_panel)
+        pull.connect("drag-end", lambda *_: info.save_setting("panel_width", self.panel_width))
+        grip.add_controller(pull)
+        self.panel_width = max(PANEL_MIN, min(PANEL_MAX, int(info.load_settings().get("panel_width", 272))))
+        self.panel.set_size_request(self.panel_width, -1)
+        side = Gtk.Box()
+        side.add_css_class("lumi-side")
+        side.append(grip)
+        side.append(self.panel)
+        self.side_revealer = Gtk.Revealer(child=side, transition_duration=180,
                                           transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT)
+        # without this the sliders' wish to grow spreads to the panel, which then takes half the window
+        self.side_revealer.set_hexpand(False)
         row = Gtk.Box()
         row.append(box)
         row.append(self.side_revealer)
@@ -153,6 +207,7 @@ class Window(Gtk.ApplicationWindow):
         drop.connect("drop", self._dropped)
         self.add_controller(drop)
         self.connect("notify::fullscreened", self._fullscreen_changed)
+        self.connect("notify::maximized", self._maximized_changed)
         self.connect("close-request", self._closing)
         self._sync()
 
@@ -224,7 +279,7 @@ class Window(Gtk.ApplicationWindow):
         else:
             name = os.path.basename(path)
             self.title_label.set_label(name + ("  •" if self._unsaved(path) else ""))
-            self.set_title(name)
+            self.set_title(name + ("  •" if self._unsaved(path) else ""))
             self.count_label.set_label(f"{self.index + 1} / {len(self.paths)}")
             p = self.view.picture
             facts = [f"{p.width} × {p.height}"] if p and p.path == path else []
@@ -271,6 +326,7 @@ class Window(Gtk.ApplicationWindow):
         self.edit_action.set_state(GLib.Variant("b", on))
         if not on:
             self.crop_mode(False)
+            self.side_by_side(False)
         self._sync_panel()
 
     # ---- editing
@@ -292,6 +348,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _reset_tools(self):
         self.comparing = self.cropping = False
+        self.side_by_side(False)
         self.view.set_crop(None)
         self.panel.set_crop_state(False, fresh=True)
         self.panel.load(self.edits.get(self.current(), edit.NEUTRAL))
@@ -330,6 +387,8 @@ class Window(Gtk.ApplicationWindow):
             self.panel.set_crop_state(on)
             return
         e = self._edit() if on else None
+        if on:
+            self.side_by_side(False)
         self.cropping = on
         self.panel.set_crop_state(on)
         if on:
@@ -422,7 +481,7 @@ class Window(Gtk.ApplicationWindow):
                 small = loading.pixels(path)
                 small.thumbnail((PREVIEW, PREVIEW))
                 self.source = (path, small)
-            texture = loading.texture_from_image(edit.render(self.source[1], e, crop))
+            texture = loading.texture_from_image(edit.render(self.source[1], e, crop, fast=True))
         except Exception as error:
             print(f"lumi: preview failed: {error}")
         GLib.idle_add(self._rendered, path, original, e, crop, texture)
@@ -701,6 +760,29 @@ class Window(Gtk.ApplicationWindow):
     def toggle_fullscreen(self):
         self.unfullscreen() if self.is_fullscreen() else self.fullscreen()
 
+    def _maximized_changed(self, *_):
+        # the menu bar already shows the buttons and the name then: not twice
+        double = self.is_maximized() and panel_has_window_buttons()
+        self.header.set_show_title_buttons(not double)
+        self.title_label.set_visible(not double)
+
+    def _resize_panel(self, _gesture, dx, _dy):
+        # the grip moves with the edge, so dx is what is still left to go
+        width = max(PANEL_MIN, min(PANEL_MAX, int(self.panel_width - dx)))
+        if width != self.panel_width:
+            self.panel_width = width
+            self.panel.set_size_request(width, -1)
+
+    def side_by_side(self, on):
+        on = bool(on) and self.show_edit and self._editable() and not self.cropping
+        if on:
+            self.before.show_picture(self.original)
+        self.view.twin = self.before if on else None
+        self.before_stage.set_visible(on)
+        self.after_tag.set_visible(on)
+        self.stages.set_homogeneous(on)
+        self.panel.set_side_state(on)
+
     def _fullscreen_changed(self, *_):
         (self.add_css_class if self.is_fullscreen() else self.remove_css_class)("fullscreen")
         self._sync()
@@ -742,6 +824,7 @@ class Window(Gtk.ApplicationWindow):
             "0": view.fit_to_window, "1": lambda: view.zoom_to(1.0),
             "r": view.rotate, "f": self.toggle_fullscreen, "F11": self.toggle_fullscreen,
             "t": self._toggle_strip, "i": lambda: self._set_info(not self.show_info), "e": lambda: self._set_edit(not self.show_edit),
+            "y": lambda: self.side_by_side(not self.view.twin),
             "Delete": lambda: self.current() and self.ask_trash(),
             "Menu": lambda: self.popup_menu(view.get_width() / 2, view.get_height() / 2),
             "Escape": lambda: self.unfullscreen() if self.is_fullscreen() else self.close(),

@@ -47,7 +47,7 @@ def output_size(w, h, e):
     return w, h
 
 
-def geometry(im, e, crop=True):
+def geometry(im, e, crop=True, fast=False):
     if e["flip_h"]:
         im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     if e["flip_v"]:
@@ -57,7 +57,8 @@ def geometry(im, e, crop=True):
         im = im.transpose(turn[e["quarter"] % 4])          # quarter turns go clockwise
     if e["angle"]:
         w, h = inscribed(im.width, im.height, e["angle"])
-        turned = im.rotate(-e["angle"], resample=Image.Resampling.BICUBIC, expand=True)
+        turned = im.rotate(-e["angle"], resample=Image.Resampling.BILINEAR if fast else Image.Resampling.BICUBIC,
+                           expand=True)
         left, top = (turned.width - int(w)) // 2, (turned.height - int(h)) // 2
         im = turned.crop((left, top, left + max(1, int(w)), top + max(1, int(h))))
     if crop and e["crop"]:
@@ -123,8 +124,9 @@ def tones(im, e, strip=1024):
     return out
 
 
-def render(im, e, crop=True):
-    out = geometry(im, e, crop)
+def render(im, e, crop=True, fast=False):
+    """fast: for the preview while a slider moves."""
+    out = geometry(im, e, crop, fast)
     if any(e[k] for k, _ in LIGHT + COLOUR):
         out = tones(out, e)
     return out
