@@ -10,7 +10,9 @@ does the zooming and panning (GTK 4).
 | Move a zoomed picture | drag, or two fingers on a touchpad |
 | Full screen | F or F11 |
 | Rotate the view (the file is not changed) | R |
-| Show / hide the strip | T |
+| Show / hide the thumbnails | T, or the arrow at the bottom right |
+| Menu: fit, 100 %, copy, show in folder, set as wallpaper, details, Trash | right click |
+| File details / Move to Trash | I / Delete |
 | Open | Ctrl+O, or drop a file on the window |
 
 Editing (crop, colours, markup) is not there yet.

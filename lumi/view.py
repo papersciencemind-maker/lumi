@@ -105,6 +105,11 @@ class ImageView(Gtk.Widget):
         return w * s > self.get_width() + 0.5 or h * s > self.get_height() + 0.5
 
     def do_size_allocate(self, width, height, baseline):
+        child = self.get_first_child()
+        while child:                                   # the right-click menu hangs on this widget
+            if isinstance(child, Gtk.Popover):
+                child.present()
+            child = child.get_next_sibling()
         if self.picture:
             if self.fit:
                 self.zoom = self.target = self._fit_zoom()
