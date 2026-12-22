@@ -1141,6 +1141,7 @@ class Window(Gtk.ApplicationWindow):
             self.add_action(a)
             return a
 
+        action("openwith-other", lambda: self.open_with_other())
         action("fit", lambda: self.view.fit_to_window())
         action("actual", lambda: self.view.zoom_to(1.0))
         action("fullscreen", self.toggle_fullscreen)
@@ -1179,6 +1180,13 @@ class Window(Gtk.ApplicationWindow):
                     item.set_attribute_value("accel", GLib.Variant("s", accel))
                 part.append_item(item)
             menu.append_section(None, part)
+        # "Open with": filled in each time the menu opens, for the picture that is showing
+        self.openwith_menu = Gio.Menu()
+        ow_part = Gio.Menu(); ow_part.append_submenu("Open with", self.openwith_menu)
+        menu.insert_section(3, None, ow_part)
+        ow = Gio.SimpleAction.new("openwith", GLib.VariantType("s"))
+        ow.connect("activate", lambda _a, v: self.open_with(v.get_string()))
+        self.add_action(ow)
         self.menu = Gtk.PopoverMenu.new_from_model(menu)
         self.menu.set_has_arrow(False)
         self.menu.set_halign(Gtk.Align.START)
@@ -1187,7 +1195,65 @@ class Window(Gtk.ApplicationWindow):
         click.connect("pressed", lambda _g, _n, x, y: self.popup_menu(x, y))
         self.view.add_controller(click)
 
+    SELF_DESKTOP = "io.github.papersciencemind.Lumi.desktop"
+
+    def openwith_apps(self, path):
+        """Other programs that can open this picture (Lumi itself left out), best matches first."""
+        try:
+            ctype = Gio.File.new_for_path(path).query_info("standard::content-type", Gio.FileQueryInfoFlags.NONE, None).get_content_type()
+        except GLib.Error:
+            return []
+        seen, out = set(), []
+        for app in Gio.AppInfo.get_all_for_type(ctype):
+            aid = app.get_id() or ""
+            if aid == self.SELF_DESKTOP or aid in seen or not app.should_show():
+                continue
+            seen.add(aid); out.append(app)
+        return out
+
+    def fill_openwith(self):
+        self.openwith_menu.remove_all()
+        path = self.current()
+        apps = self.openwith_apps(path) if path and os.path.exists(path) else []
+        part = Gio.Menu()
+        for app in apps:
+            item = Gio.MenuItem.new(app.get_display_name(), None)
+            item.set_action_and_target_value("win.openwith", GLib.Variant("s", app.get_id()))
+            if app.get_icon():
+                item.set_icon(app.get_icon())
+            part.append_item(item)
+        if apps:
+            self.openwith_menu.append_section(None, part)
+        other = Gio.Menu(); other.append("Other application…", "win.openwith-other")
+        self.openwith_menu.append_section(None, other)
+
+    def open_with(self, app_id):
+        path = self.current()
+        app = Gio.DesktopAppInfo.new(app_id) if app_id else None
+        if not (path and app):
+            return
+        try:
+            app.launch([Gio.File.new_for_path(path)], self.get_display().get_app_launch_context())
+        except GLib.Error:
+            pass
+
+    def open_with_other(self):
+        path = self.current()
+        if not path:
+            return
+        launcher = Gtk.FileLauncher.new(Gio.File.new_for_path(path))
+        launcher.set_always_ask(True)          # the system's own "open with" chooser
+        launcher.launch(self, None, lambda l, r: self._launched(l, r))
+
+    @staticmethod
+    def _launched(launcher, result):
+        try:
+            launcher.launch_finish(result)
+        except GLib.Error:
+            pass                                 # cancelled
+
     def popup_menu(self, x, y):
+        self.fill_openwith()
         spot = Gdk.Rectangle()
         spot.x, spot.y, spot.width, spot.height = int(x), int(y), 1, 1
         self.menu.set_pointing_to(spot)
