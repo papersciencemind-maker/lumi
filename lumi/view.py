@@ -3,7 +3,7 @@ import math
 
 import cairo
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
@@ -49,6 +49,8 @@ class ImageView(Gtk.Widget):
         self.picks = []                        # indices of the chosen layers, the last one is the main one
         self.marquee = None
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
+        self._blurs = (None, {}, set())        # blurred parts ready to draw: texture they are from, parts, being made
+        self.picker = None                     # set while an eyedropper waits for a click on the picture
         self.snap = True                       # dragged layers click onto edges, middles and equal gaps
         self.guides = []
         self._free = False
@@ -429,14 +431,20 @@ class ImageView(Gtk.Widget):
             if bw * s >= 1 and bh * s >= 1:
                 self._push_shape_clip(snapshot, layer, Graphene.Rect().init(
                     -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
-                snapshot.push_blur(2 * radius * s)       # GSK's radius is twice the Gaussian's
-                picture()
-                snapshot.pop()
+                ready = self._blurred(layer, x, y, bw, bh, radius)
+                if ready:                                # a blurred copy made once: cheap while corners etc. change
+                    texture, bx0, by0, bw0, bh0 = ready
+                    snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR, Graphene.Rect().init(
+                        -width * s / 2 + bx0 * s, -height * s / 2 + by0 * s, bw0 * s, bh0 * s))
+                else:
+                    snapshot.push_blur(2 * radius * s)   # GSK's radius is twice the Gaussian's
+                    picture()
+                    snapshot.pop()
                 snapshot.pop()
             if border:
                 waiting.append(border)
         chosen = []
-        if self.tool == "select" or self.editing:
+        if self.tool == "select" or self.editing or self._mode in ("move", "shape", "marquee"):
             chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
         if waiting or chosen:
             paint(waiting, chosen)
@@ -455,16 +463,69 @@ class ImageView(Gtk.Widget):
         size = Graphene.Size().init(*radii)
         snapshot.push_rounded_clip(Gsk.RoundedRect().init(rect, size, size, size, size))
 
-    def _mosaic(self, layer, x, y, bw, bh, cell):
-        """Blocks of the picture under a mosaic layer, as a small texture drawn with hard edges."""
-        if bw < 1 or bh < 1 or not self.texture:
-            return None
+    def _pixel_array(self):
+        """The picture's pixels (height, width, 3), kept for as long as the texture is the same."""
         if self._pixels[0] is not self.texture:
             data = Gdk.TextureDownloader.new(self.texture)
             data.set_format(Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED)
             raw, stride = data.download_bytes()
             a = np.frombuffer(raw.get_data(), np.uint8).reshape(self.texture.get_height(), stride // 4, 4)
             self._pixels = (self.texture, a[:, :self.texture.get_width(), :3], {})
+        return self._pixels[1]
+
+    def _blurred(self, layer, x, y, bw, bh, radius):
+        """(texture, x, y, w, h in picture pixels) of the blurred picture under a blur layer once it is made
+        (it is made when the program is idle, so dragging a slider never waits for it), else None."""
+        if not self.texture or bw < 1 or bh < 1:
+            return None
+        if self._blurs[0] is not self.texture:
+            self._blurs = (self.texture, {}, set())
+        _t, ready, making = self._blurs
+        key = (layer["pts"], layer["strength"])
+        if key in ready:
+            return ready[key]
+        if key not in making:
+            making.add(key)
+            GLib.idle_add(self._make_blur, self.texture, key, x, y, bw, bh, radius)
+        return None
+
+    def _make_blur(self, texture, key, x, y, bw, bh, radius):
+        _t, ready, making = self._blurs
+        if texture is not self.texture or self._blurs[0] is not texture:
+            return False
+        try:
+            pixels = self._pixel_array()
+            k = texture.get_width() / self.picture.width
+            pad = int(radius * k * 2) + 1
+            x0, y0 = max(0, int(x * k) - pad), max(0, int((y) * k) - pad)
+            x1, y1 = min(pixels.shape[1], int((x + bw) * k) + pad), min(pixels.shape[0], int((y + bh) * k) + pad)
+            piece = Image.fromarray(np.ascontiguousarray(pixels[y0:y1, x0:x1])).filter(
+                ImageFilter.GaussianBlur(radius * k))
+            made = Gdk.MemoryTexture.new(piece.width, piece.height, Gdk.MemoryFormat.R8G8B8,
+                                         GLib.Bytes.new(piece.tobytes()), piece.width * 3)
+            if len(ready) > 8:
+                ready.clear()
+            ready[key] = (made, x0 / k, y0 / k, piece.width / k, piece.height / k)
+        except Exception:                                      # never mind: the live blur keeps working
+            ready[key] = None
+        making.discard(key)
+        self._redraw()
+        return False
+
+    def sample(self, px, py):
+        """The colour of the picture at picture pixel (px, py) as #rrggbb, or None outside it."""
+        if not self.texture or not (0 <= px < self.picture.width and 0 <= py < self.picture.height):
+            return None
+        pixels = self._pixel_array()
+        k = self.texture.get_width() / self.picture.width
+        r, g, b = (int(v) for v in pixels[min(pixels.shape[0] - 1, int(py * k)), min(pixels.shape[1] - 1, int(px * k))])
+        return "#%02x%02x%02x" % (r, g, b)
+
+    def _mosaic(self, layer, x, y, bw, bh, cell):
+        """Blocks of the picture under a mosaic layer, as a small texture drawn with hard edges."""
+        if bw < 1 or bh < 1 or not self.texture:
+            return None
+        self._pixel_array()
         _t, pixels, cache = self._pixels
         k = self.texture.get_width() / self.picture.width
         key = (layer["pts"], layer["strength"])
@@ -1036,6 +1097,15 @@ class ImageView(Gtk.Widget):
         return True
 
     def _drag_begin(self, g, x, y):
+        if self.picker and self.picture:
+            px, py = self._to_picture(x, y)
+            colour = self.sample(px, py)
+            if colour:
+                done, self.picker = self.picker, None
+                self.set_cursor(None)
+                self._mode = None
+                done(colour)
+            return
         if self.crop:
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return

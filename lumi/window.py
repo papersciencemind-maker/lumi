@@ -638,6 +638,12 @@ class Window(Gtk.ApplicationWindow):
         layers[i] = dict(layers[i], hidden=hidden)
         self._put_layers(layers)
 
+    def begin_pick(self, done):
+        """Eyedropper: the next click on the picture gives its colour to `done`; Esc cancels."""
+        self.view.picker = done
+        self.view.set_cursor(Gdk.Cursor.new_from_name("crosshair"))
+        self.view.grab_focus()
+
     def layer_locked(self, i, locked):
         layers = list(self.view.layers)
         layers[i] = dict(layers[i], locked=locked)
@@ -1241,6 +1247,10 @@ class Window(Gtk.ApplicationWindow):
 
     def _key(self, _c, keyval, _code, state):
         name = Gdk.keyval_name(keyval) or ""
+        if self.view.picker and name == "Escape":
+            self.view.picker = None
+            self.view.set_cursor(None)
+            return True
         if isinstance(self.get_focus(), Gtk.Text) or self.view.typing:
             return False                  # typing: letters are letters
         if self.show_mark:

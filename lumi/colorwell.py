@@ -98,6 +98,9 @@ class ColorWell(Gtk.MenuButton):
         more = Gtk.Button(label="Any colour…")
         more.connect("clicked", lambda *_: self._dialog())
         row.append(more)
+        drop = Gtk.Button(icon_name="color-select-symbolic", tooltip_text="Pick a colour from the picture")
+        drop.connect("clicked", lambda *_: self._eyedrop())
+        row.append(drop)
         box.append(row)
         if self.with_alpha:
             self.opacity = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
@@ -149,6 +152,12 @@ class ColorWell(Gtk.MenuButton):
             except ValueError:
                 return
             self._set(text.lower(), remember=True)
+
+    def _eyedrop(self):
+        self.popover.popdown()
+        window = self.get_root()
+        if hasattr(window, "begin_pick"):
+            window.begin_pick(lambda colour: self._set(colour, remember=True))
 
     def _dialog(self):
         dialog = Gtk.ColorDialog(with_alpha=False)

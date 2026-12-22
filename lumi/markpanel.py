@@ -134,6 +134,11 @@ class MarkPanel(Gtk.Box):
         self.recent_swatch.set_visible(False)
         self.colours.append(self.recent_swatch)
         self.colours.append(_swatch(self._paint_wheel, "Any colour…", self._pick_colour, 24, 24))
+        drop = Gtk.Button(icon_name="color-select-symbolic", tooltip_text="Pick a colour from the picture")
+        drop.add_css_class("flat")
+        drop.set_focus_on_click(False)
+        drop.connect("clicked", lambda *_: owner.begin_pick(self._picked))
+        self.colours.append(drop)
         self.custom = self.colours
         self.style_box.append(self.colours)
 
@@ -401,6 +406,12 @@ class MarkPanel(Gtk.Box):
         cr.set_source_rgb(1, 1, 1)
         cr.arc(cx, cy, radius * 0.28, 0, 2 * math.pi)
         cr.fill()
+
+    def _picked(self, colour):
+        self.recent = colour
+        self.recent_swatch.set_visible(True)
+        self.recent_swatch.area.queue_draw()
+        self.owner.set_style("color", colour)
 
     def _pick_colour(self):
         dialog = Gtk.ColorDialog(with_alpha=False)

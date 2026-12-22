@@ -43,6 +43,7 @@ Outlines sit inside, on or outside the edge (inside by default, so a shape snapp
 Fill, outline, text, text box and text border each have a colour button (palette, recent colours, hex box, any colour);
 gradient colours also have opacity, plus presets. "Only show inside the picture" keeps a layer off the background.
 Blur and mosaic can be a rounded rectangle or an ellipse, with an outline of their own; a text box (with Box or Border on) has adjustable corners.
+Every colour button has an eyedropper that takes a colour from the picture (Esc cancels). Holding Ctrl drags any layer with the usual snap guides.
 Hold Ctrl while drawing for a square, a circle, or a line at a multiple of 45°. Every slider's number can be typed.
 Layers can be locked (they can't be picked or dragged on the picture) and renamed (double-click the name).
 Text is typed right on the picture, with a caret and input methods (Enter finishes, Shift+Enter is a new line).
