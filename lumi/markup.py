@@ -153,7 +153,7 @@ def rounded(cr, x, y, w, h, r, radii=None):
 def radii_px(layer, w, h, d=0.0):
     """The layer's own corner radii in pixels (top left, top right, bottom right, bottom left), or None."""
     f = layer.get("radii")
-    return tuple(max(0.0, v * min(w, h) + d) for v in f) if f else None
+    return tuple(max(0.0, v * min(w, h) + d) if v > 0 else 0.0 for v in f) if f else None
 
 
 def can_round(layer):
@@ -620,16 +620,26 @@ def _star(cr, x, y, r):
     cr.close_path()
 
 
+JOINS = {"miter": cairo.LINE_JOIN_MITER, "round": cairo.LINE_JOIN_ROUND, "bevel": cairo.LINE_JOIN_BEVEL}
+CAPS = {"butt": cairo.LINE_CAP_BUTT, "round": cairo.LINE_CAP_ROUND, "square": cairo.LINE_CAP_SQUARE}
+
+
 def stroke_styled(cr, layer, line):
     """Stroke the current path as solid, dashed, dotted... or as a row of little hearts or stars."""
     style, gap = layer.get("dash", "solid"), layer.get("gap", 1.0)
     unit = max(line, 1.0)
+    join = layer.get("join") or ("miter" if layer["kind"] == "rect" else "round")
+    cr.set_line_join(JOINS[join])
+    cr.set_miter_limit(4.0)
+    cap = CAPS.get(layer.get("cap"))
+    if cap is not None:
+        cr.set_line_cap(cap)
     if style == "dashed":
         cr.set_dash([unit * 3 * gap, unit * 2 * gap])
-        cr.set_line_cap(cairo.LINE_CAP_BUTT)
+        cr.set_line_cap(cap if cap is not None else cairo.LINE_CAP_BUTT)
     elif style == "dotted":
         cr.set_dash([0.01, unit * 2 * gap])
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_cap(cap if cap is not None else cairo.LINE_CAP_ROUND)
     elif style == "dash-dot":
         cr.set_dash([unit * 3 * gap, unit * 1.5 * gap, 0.01, unit * 1.5 * gap])
     elif style in ("hearts", "stars"):
@@ -746,7 +756,8 @@ def _paint_layer(cr, layer, width, height):
             if w + 2 * d < 1 or h + 2 * d < 1:
                 return False
             if kind == "rect":
-                rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, min(w, h) * layer.get("round", 0.08) + d),
+                base = min(w, h) * layer.get("round", 0.08)      # a sharp corner stays sharp when the line moves out
+                rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, base + d) if base > 0 else 0.0,
                         radii_px(layer, w, h, d))
             else:
                 cr.save()
@@ -761,17 +772,23 @@ def _paint_layer(cr, layer, width, height):
                 cr.fill()
             else:
                 fill = layer.get("fill")
-                if fill:                                            # solid or gradient, then the outline over it
-                    shape()
-                    cr.set_source(fill_source(layer, x0, y0, w, h))
-                    cr.fill()
-                if layer.get("stroke", not fill):
-                    cr.set_source_rgb(r, g, b)
-                    # inside / outside: the line is centred on a path moved half its width in or out, so hearts,
-                    # stars and dashes are never cut off or hidden under the fill
-                    d = {"inside": -line / 2, "center": 0.0, "outside": line / 2}[layer.get("stroke_align", "center")]
-                    if shape(d):
-                        stroke_styled(cr, layer, line)
+
+                def paint_fill():
+                    if fill:                                        # solid or gradient
+                        shape()
+                        cr.set_source(fill_source(layer, x0, y0, w, h))
+                        cr.fill()
+
+                def paint_line():
+                    if layer.get("stroke", not fill):
+                        cr.set_source_rgb(r, g, b)
+                        # inside / outside: the line is centred on a path moved half its width in or out, so hearts,
+                        # stars and dashes are never cut off or hidden under the fill
+                        d = {"inside": -line / 2, "center": 0.0, "outside": line / 2}[layer.get("stroke_align", "center")]
+                        if shape(d):
+                            stroke_styled(cr, layer, line)
+                for step in ((paint_line, paint_fill) if layer.get("order") == "stroke_first" else (paint_fill, paint_line)):
+                    step()
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
         x0, y0, x1, y1, pad, layout = _frame(layer, width, height)

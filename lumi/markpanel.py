@@ -19,6 +19,8 @@ def _slider(label, changed, low=1, high=100, shown=None):
     head = Gtk.Box()
     name = Gtk.Label(label=label, xalign=0, hexpand=True)
     value = Gtk.Entry(xalign=1, width_chars=5, max_width_chars=6, has_frame=False)   # the number can be typed
+    value.set_input_purpose(Gtk.InputPurpose.DIGITS)          # a Vietnamese / Chinese input method must not touch digits
+    value.set_input_hints(Gtk.InputHints.NO_EMOJI | Gtk.InputHints.NO_SPELLCHECK)
     value.add_css_class("lumi-value")
     value.add_css_class("dim-label")
     head.append(name)
@@ -223,7 +225,7 @@ class MarkPanel(Gtk.Box):
         self.squircle_row.append(self.squircle)
         self.style_box.append(self.squircle_row)
         for w in (self.opacity, self.thickness, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
-                  self.shape_box, self.clip):
+                  self.shape_box, self.shape_box.join_row, self.shape_box.cap_row, self.clip):
             self.style_box.append(w)
         self.no_style = Gtk.Label(label="Choose a tool or a layer to style it.", xalign=0, wrap=True)
         self.no_style.add_css_class("dim-label")
@@ -459,6 +461,25 @@ class MarkPanel(Gtk.Box):
         b.connect("clicked", lambda *_: self.owner.set_sticker({"image": path}))
         self.stickers.append(b)
 
+    def _choice(self, label, key, options, tip):
+        """A row of linked toggle buttons (Inkscape-style stroke settings): exactly one is on."""
+        row = Gtk.Box(spacing=8, tooltip_text=tip)
+        row.append(Gtk.Label(label=label, xalign=0, hexpand=True))
+        group = Gtk.Box()
+        group.add_css_class("linked")
+        first = None
+        row.buttons = {}
+        for value, text in options:
+            b = Gtk.ToggleButton(label=text, focus_on_click=False)
+            if first:
+                b.set_group(first)
+            first = first or b
+            b.connect("toggled", lambda b, v=value: b.get_active() and not self.loading and self.owner.set_style(key, v))
+            row.buttons[value] = b
+            group.append(b)
+        row.append(group)
+        return row
+
     def _build_shape_box(self, owner):
         """Outline (own colour, drawn inside / on / outside the edge) and fill (a colour or a gradient)."""
         self.current_colour = markup.PALETTE[0]
@@ -481,6 +502,13 @@ class MarkPanel(Gtk.Box):
         grid.attach(self.fill_check, 0, 2, 1, 1)
         grid.attach(self.fill_well, 1, 2, 1, 1)
         self.shape_box.append(grid)
+        self.shape_box.join_row = self._choice("Join", "join", (("miter", "Miter"), ("round", "Round"), ("bevel", "Bevel")),
+                                           "Corners of the line")
+        self.shape_box.cap_row = self._choice("Cap", "cap", (("butt", "Butt"), ("round", "Round"), ("square", "Square")),
+                                           "Ends of dashes and lines")
+        self.order_row = self._choice("Order", "order", (("fill_first", "Fill, line"), ("stroke_first", "Line, fill")),
+                                      "What is painted first")
+        self.shape_box.append(self.order_row)
         self.fill_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         row = Gtk.Box(spacing=8)
         row.append(Gtk.Label(label="Fill with", xalign=0, hexpand=True))
@@ -610,6 +638,12 @@ class MarkPanel(Gtk.Box):
         self.corners.scale.set_value(value("round", 0.0 if kind in ("blur", "mosaic") else
                                            0.15 if kind == "text" else 0.08) * 200)
         self.blur_shape.set_selected(1 if value("oval", False) else 0)
+        for key, row, default in (("join", self.shape_box.join_row, "miter" if kind == "rect" else "round"),
+                                  ("cap", self.shape_box.cap_row, "butt"), ("order", self.order_row, "fill_first")):
+            row.buttons[value(key, default)].set_active(True)
+        self.order_row.set_visible(kind in ("rect", "ellipse"))
+        self.shape_box.join_row.set_visible(lined or blurry)
+        self.shape_box.cap_row.set_visible(lined or blurry)
         self.opacity.scale.set_value(value("opacity", 1.0) * 100)
         self.dash.set_selected(markup.DASHES.index(value("dash", "solid")))
         self.gap.scale.set_value(value("gap", 1.0) * 50)

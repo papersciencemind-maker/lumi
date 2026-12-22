@@ -327,3 +327,21 @@ class CornerTest(unittest.TestCase):
         for im in (smooth, plain):
             self.assertEqual(im.getpixel((50, 50))[:3], (255, 0, 0))
             self.assertEqual(im.getpixel((10, 10))[:3], (255, 255, 255))
+
+
+class StrokeTest(unittest.TestCase):
+    def test_sharp_stays_sharp_outside_and_join_changes_corner(self):
+        base = {"kind": "rect", "pts": ((0.3, 0.3), (0.7, 0.7)), "color": "#ff0000", "width": 0.06, "fill": False,
+                "stroke": True, "stroke_align": "outside", "round": 0.0}
+        def corner(**extra):
+            return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, **extra),), None).getpixel((27, 27))[:3]
+        self.assertEqual(corner(), (255, 0, 0))                          # miter: square corner
+        self.assertEqual(corner(join="round"), (255, 255, 255))         # round: the corner is cut
+
+    def test_order(self):
+        base = {"kind": "rect", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#ff0000", "fill_color": "#0000ff",
+                "width": 0.1, "fill": True, "stroke": True, "stroke_align": "center", "round": 0.0}
+        def at_edge(**extra):
+            return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, **extra),), None).getpixel((22, 50))[:3]
+        self.assertEqual(at_edge(), (255, 0, 0))                         # the line over the fill
+        self.assertEqual(at_edge(order="stroke_first"), (0, 0, 255))     # the fill over the line's inner half

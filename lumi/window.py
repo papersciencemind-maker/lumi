@@ -84,7 +84,7 @@ class Item(GObject.Object):
 
 SHAPE_STYLE = ("fill", "stroke", "fill_color", "gradient", "stroke_align")
 TEXT_STYLE = ("font", "bold", "italic", "align", "shadow", "outline", "fill", "box_color", "outline_color")
-ANY_STYLE = ("opacity", "dash", "gap", "marker", "clip")
+ANY_STYLE = ("opacity", "dash", "gap", "marker", "clip", "join", "cap", "order")
 
 
 class Window(Gtk.ApplicationWindow):
