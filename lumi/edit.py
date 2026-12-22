@@ -16,7 +16,8 @@ from . import markup
 LIGHT = (("exposure", "Exposure"), ("contrast", "Contrast"), ("highlights", "Highlights"), ("shadows", "Shadows"),
          ("whites", "Whites"), ("blacks", "Blacks"))
 COLOUR = (("temperature", "Temperature"), ("tint", "Tint"), ("vibrance", "Vibrance"), ("saturation", "Saturation"))
-EFFECTS = (("texture", "Texture"), ("clarity", "Clarity"), ("vignette", "Vignette"), ("grain", "Grain"))
+EFFECTS = (("texture", "Texture"), ("clarity", "Clarity"), ("vignette", "Vignette"), ("grain", "Grain"),
+           ("sharpen", "Sharpen"), ("denoise", "Denoise"))
 WHOLE = (0.0, 0.0, 1.0, 1.0)
 CHANNELS = ("rgb", "r", "g", "b")
 STRAIGHT = ((0.0, 0.0), (1.0, 1.0))
@@ -284,6 +285,14 @@ def effects(im, e, covered=WHOLE, full=None):
     scale = im.width / max(1.0, (covered[2] - covered[0]) * full[0])      # pixels of `im` per picture pixel
     alpha = im.getchannel("A") if im.mode == "RGBA" else None
     rgb = im.convert("RGB")
+    if e["denoise"]:                                         # a median takes out specks, a soft blur the rest
+        amount = min(1.0, e["denoise"] / 60.0)
+        soft = rgb.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(
+            (0.4 + 1.2 * e["denoise"] / 100.0) * max(0.5, scale)))
+        rgb = Image.blend(rgb, soft, amount)
+    if e["sharpen"]:
+        rgb = rgb.filter(ImageFilter.UnsharpMask(radius=max(0.4, 1.1 * scale), percent=int(e["sharpen"] * 2.2),
+                                                 threshold=2))
     out = np.array(rgb)
     delta = None
     if e["texture"] or e["clarity"]:

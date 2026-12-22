@@ -60,9 +60,13 @@ CSS = b"""
 .lumi-side .lumi-layer button { min-width: 0; min-height: 24px; padding: 0 3px; }
 .lumi-side .linked > button { min-width: 0; padding-left: 4px; padding-right: 4px; }
 .lumi-side .lumi-foot button { min-width: 0; padding-left: 4px; padding-right: 4px; }
-.lumi-side .lumi-dot { min-width: 20px; min-height: 20px; padding: 0; border-radius: 999px; background-image: none; border: 2px solid transparent; box-shadow: none; }
-.lumi-side .lumi-dot:checked { border-color: @theme_fg_color; }
-.lumi-side .lumi-dot.changed { box-shadow: 0 4px 0 -1px alpha(currentColor, 0.55); }
+.lumi-side .lumi-dot { min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px; border: 2px solid transparent;
+  background-image: radial-gradient(circle at 35% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 58%);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.30); }
+.lumi-side .lumi-dot:hover { box-shadow: 0 1px 4px rgba(0,0,0,0.40); }
+.lumi-side .lumi-dot:checked { border-color: @theme_fg_color; box-shadow: inset 0 0 0 2px @theme_bg_color, 0 1px 3px rgba(0,0,0,0.35); }
+.lumi-side .lumi-dot.changed { background-image: radial-gradient(circle at center, #ffffff 0, #ffffff 3px, rgba(255,255,255,0) 3.6px),
+  radial-gradient(circle at 35% 28%, rgba(255,255,255,0.55), rgba(255,255,255,0) 58%); }
 .lumi-side .lumi-red, .lumi-side .lumi-red:checked, .lumi-side .lumi-red:hover { background-color: #e5484d; }
 .lumi-side .lumi-orange, .lumi-side .lumi-orange:checked, .lumi-side .lumi-orange:hover { background-color: #f08c2e; }
 .lumi-side .lumi-yellow, .lumi-side .lumi-yellow:checked, .lumi-side .lumi-yellow:hover { background-color: #e6c229; }
@@ -563,6 +567,31 @@ class Window(Gtk.ApplicationWindow):
     def _selection(self):
         i = self.view.selected
         return i if i is not None and i < len(self.view.layers) else None
+
+    def set_effect(self, effect):
+        """Turn a chosen rectangle or ellipse into a blur or a mosaic (or back): draw the shape first, then switch."""
+        layers = list(self.view.layers)
+        picks = self._picks()
+        done = False
+        for i in picks:
+            layer, kind = layers[i], layers[i]["kind"]
+            if layer.get("form") or kind not in ("rect", "ellipse", "blur", "mosaic"):
+                continue
+            if effect in ("blur", "mosaic") and kind != effect:
+                layers[i] = dict(layer, kind=effect, was=layer.get("was") or kind, oval=(kind == "ellipse") or
+                                 (kind in ("blur", "mosaic") and bool(layer.get("oval"))),
+                                 strength=self.style.get("cell", 0.02) if effect == "mosaic" else
+                                 self.style.get("strength", 0.012))
+                layers[i].setdefault("round", 0.0)
+                done = True
+            elif effect is None and kind in ("blur", "mosaic"):
+                back = dict(layer, kind="ellipse" if layer.get("oval") else "rect")
+                back.pop("was", None)
+                layers[i] = back
+                done = True
+        if done:
+            self._lite_for(0.5)                           # the shape shows first, the effect follows
+            self._put_layers(layers, "effect")
 
     def set_squircle(self, on):
         """Squircle corners (smooth) or ordinary round ones, for the background, the picture and every shape."""
@@ -1339,6 +1368,10 @@ class Window(Gtk.ApplicationWindow):
             return True
         if isinstance(self.get_focus(), Gtk.Text) or self.view.typing:
             return False                  # typing: letters are letters
+        if (self.show_edit or self.cropping) and not self.show_mark and name == "space" and self.view.picture and \
+                not (self.get_focus() and self.get_focus().is_ancestor(self.panel)):
+            self.view.set_space(True)                     # editing: hold Space and drag to move the picture
+            return True
         if self.show_mark:
             if name == "space" and self.view.picture and not (self.get_focus() and self.get_focus().is_ancestor(self.panel)):
                 self.view.set_space(True)                 # held: drag to move the canvas, as in Photoshop

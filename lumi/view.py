@@ -425,13 +425,10 @@ class ImageView(Gtk.Widget):
                 waiting = []
             (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
             border = markup.border_of(layer)
-            if self.lite and bw * s >= 1 and bh * s >= 1:
-                rect = Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s)
-                self._push_shape_clip(snapshot, layer, rect)
-                snapshot.append_color(rgba(0.35, 0.55, 0.9, 0.38), rect)
-                snapshot.pop()
-                if border:
-                    waiting.append(border)
+            if self.lite:                                # the plain shape stands in while it is being changed
+                waiting.append(dict(layer, kind="ellipse" if layer.get("oval") else "rect", fill=True,
+                                    fill_color="#4f86e6", gradient=None, opacity=0.4, stroke=bool(layer.get("stroke")),
+                                    stroke_align=layer.get("stroke_align", "inside")))
                 continue
             if layer["kind"] == "mosaic":
                 found = self._mosaic(layer, x, y, bw, bh, radius)
@@ -1138,7 +1135,7 @@ class ImageView(Gtk.Widget):
             return
         self.space = on
         if not self._mode:
-            self.set_cursor(Gdk.Cursor.new_from_name("grab") if on else self._tool_cursor())
+            self.set_cursor(Gdk.Cursor.new_from_name("grab") if on else (self._tool_cursor() if self.tool else None))
 
     def set_ctrl(self, on):
         """Ctrl pressed or let go: the pointer tool is on loan, with its handles and cursors."""
@@ -1221,6 +1218,12 @@ class ImageView(Gtk.Widget):
                 self._mode = None
                 done(colour)
             return
+        self._spacepan = bool(self.space and self.picture and (self.crop or not self.tool))
+        if self._spacepan:                                    # Space held: move the picture, even over the crop frame
+            self._handle = None
+            self._drag0 = (self.ox, self.oy)
+            self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
+            return
         if self.crop:
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return
@@ -1244,6 +1247,12 @@ class ImageView(Gtk.Widget):
             self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
 
     def _drag_update(self, _g, dx, dy):
+        if getattr(self, "_spacepan", False):
+            self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
+            self._clamp()
+            self._redraw()
+            self.emit("moved")
+            return
         if self.crop:
             if self._handle:
                 _x, _y, pw, ph = self._picture_box()
@@ -1265,6 +1274,10 @@ class ImageView(Gtk.Widget):
             self.emit("moved")
 
     def _drag_end(self, *_):
+        if getattr(self, "_spacepan", False):
+            self._spacepan = False
+            self.set_cursor(Gdk.Cursor.new_from_name("grab") if self.space else None)
+            return
         if self.tool and not self.crop:
             self._mark_end()
             if self.space:

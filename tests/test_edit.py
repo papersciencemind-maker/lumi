@@ -141,3 +141,16 @@ class EditTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharpenDenoiseTest(unittest.TestCase):
+    def test_sharpen_and_denoise(self):
+        rng = np.random.default_rng(1)
+        base = Image.fromarray((128 + rng.integers(-20, 20, (80, 80, 3))).astype(np.uint8), "RGB")
+        e = edit.neutral()
+        e["denoise"] = 80
+        quiet = np.asarray(edit.render(base, e), np.float32)
+        self.assertLess(quiet.std(), np.asarray(base, np.float32).std() * 0.8)
+        e = edit.neutral()
+        e["sharpen"] = 80
+        self.assertGreater(np.asarray(edit.render(base, e), np.float32).std(), np.asarray(base, np.float32).std())

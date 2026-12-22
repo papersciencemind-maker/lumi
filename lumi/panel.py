@@ -54,7 +54,7 @@ class Panel(Gtk.Box):
             self.tools.append(section(title, box))
         effects = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=8)
         for key, label in edit.EFFECTS:
-            effects.append(self._main_slider(key, label, 0 if key == "grain" else -100, 100, 1))
+            effects.append(self._main_slider(key, label, 0 if key in ("grain", "sharpen", "denoise") else -100, 100, 1))
         self.tools.append(section("Effects", effects))
         self.curve_section = section("Curve", self._curve())
         self.hsl_section = section("HSL", self._hsl())

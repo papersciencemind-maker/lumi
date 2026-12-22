@@ -220,6 +220,12 @@ class MarkPanel(Gtk.Box):
         self.marker = Gtk.CheckButton(label="Highlighter (see-through, wide)")
         self.marker.connect("toggled", lambda b: self.loading or owner.set_style("marker", b.get_active()))
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
+        self.effect_row = Gtk.Box(spacing=8, tooltip_text="Draw a shape, then turn it into a blur or a mosaic")
+        self.effect_row.append(Gtk.Label(label="Effect", xalign=0, hexpand=True))
+        self.effect = Gtk.DropDown.new_from_strings(["None", "Blur", "Mosaic"])
+        self.effect.connect("notify::selected", lambda d, _p: self.loading or owner.set_effect(
+            (None, "blur", "mosaic")[d.get_selected()]))
+        self.effect_row.append(self.effect)
         self.form_row = Gtk.Box(spacing=8)
         self.form_row.append(Gtk.Label(label="Shape", xalign=0, hexpand=True))
         self.form = Gtk.DropDown.new_from_strings([name for _k, name in markup.FORMS])
@@ -247,7 +253,7 @@ class MarkPanel(Gtk.Box):
         self.squircle.connect("notify::active", lambda sw, _p: self.loading or owner.set_squircle(sw.get_active()))
         self.squircle_row.append(self.squircle)
         self.style_box.append(self.squircle_row)
-        for w in (self.opacity, self.thickness, self.form_row, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
+        for w in (self.effect_row, self.opacity, self.thickness, self.form_row, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
                   self.shape_box, self.shape_box.join_row, self.shape_box.cap_row, self.clip):
             self.style_box.append(w)
         self.no_style = Gtk.Label(label="Choose a tool or a layer to style it.", xalign=0, wrap=True)
@@ -626,6 +632,8 @@ class MarkPanel(Gtk.Box):
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
         self.form_row.set_visible(kind == "ellipse" and bool(layer) or kind == "shape")
+        self.effect_row.set_visible(bool(layer) and kind in ("rect", "ellipse", "blur", "mosaic") and not layer.get("form"))
+        self.effect.set_selected({"blur": 1, "mosaic": 2}.get(kind, 0))
         if kind == "shape":
             kind = "ellipse"
         shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")
