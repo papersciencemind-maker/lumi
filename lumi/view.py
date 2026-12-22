@@ -51,6 +51,7 @@ class ImageView(Gtk.Widget):
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
         self._blurs = (None, {}, set())        # blurred parts ready to draw: texture they are from, parts, being made
         self.space = False
+        self.lite = False                      # blur and mosaic drawn as plain shapes while they are being changed
         self.ctrl = False                      # Ctrl is held: layers can be grabbed, whatever the tool
         self._hover = None
         self.picker = None                     # set while an eyedropper waits for a click on the picture
@@ -424,6 +425,14 @@ class ImageView(Gtk.Widget):
                 waiting = []
             (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
             border = markup.border_of(layer)
+            if self.lite and bw * s >= 1 and bh * s >= 1:
+                rect = Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s)
+                self._push_shape_clip(snapshot, layer, rect)
+                snapshot.append_color(rgba(0.35, 0.55, 0.9, 0.38), rect)
+                snapshot.pop()
+                if border:
+                    waiting.append(border)
+                continue
             if layer["kind"] == "mosaic":
                 found = self._mosaic(layer, x, y, bw, bh, radius)
                 if found:
@@ -789,6 +798,9 @@ class ImageView(Gtk.Widget):
 
     def _new_layer(self, kind, fx, fy):
         st = self.style
+        form = None
+        if kind == "shape":                                   # the special-shapes tool: an ellipse-like layer
+            kind, form = "ellipse", st.get("form", "star")
         layer = {"kind": kind, "pts": ((fx, fy),), "color": st.get("color", markup.PALETTE[0])}
         if st.get("opacity", 1.0) < 1.0 and kind != "blur":
             layer["opacity"] = st["opacity"]
@@ -796,6 +808,8 @@ class ImageView(Gtk.Widget):
             layer["pts"] = ((fx, fy), (fx, fy)) if kind not in markup.STROKES else ((fx, fy),)
             layer["width"] = st.get("width", 0.006) * (4 if kind == "highlight" else 1)
             layer["fill"] = st.get("fill", False)
+            if form and form != "ellipse":
+                layer["form"] = form
             if kind in ("rect", "ellipse"):
                 layer.update(stroke=st.get("stroke", True), fill_color=st.get("fill_color"),
                              gradient=st.get("gradient"), stroke_align=st.get("stroke_align", "inside"))
@@ -912,6 +926,10 @@ class ImageView(Gtk.Widget):
         px, py = self._to_picture(self._at[0] + dx, self._at[1] + dy)
         layers = list(self.layers)
         self.guides = []
+        if self._mode in ("move", "shape", "round", "draw") and not self.lite and any(
+                self.layers[i]["kind"] in ("blur", "mosaic") for i in (self.picks if self._mode != "draw" else [len(self.layers) - 1])
+                if i < len(self.layers)):
+            self.set_lite(True)
         snapping = self.snap and not self._free and self._mode in ("move", "shape")
         if snapping:
             others = [markup.box(l, width, height) for i, l in enumerate(self._before)
@@ -1000,6 +1018,7 @@ class ImageView(Gtk.Widget):
 
     def _mark_end(self):
         mode, self._mode = self._mode, None
+        self.set_lite(False)
         if mode == "marquee":
             self.marquee = None
             self._redraw()
@@ -1106,6 +1125,11 @@ class ImageView(Gtk.Widget):
     # ---- pointer
     def _from_middle(self, x, y):
         return x - self.get_width() / 2, y - self.get_height() / 2
+
+    def set_lite(self, on):
+        if bool(on) != self.lite:
+            self.lite = bool(on)
+            self._redraw()
 
     def set_space(self, on):
         """Space held while marking up: a drag moves the canvas, whatever the tool."""

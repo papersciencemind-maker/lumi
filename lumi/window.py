@@ -55,6 +55,7 @@ CSS = b"""
 .lumi-side .lumi-swatch, .lumi-side .lumi-emoji, .lumi-side .lumi-small { min-width: 0; min-height: 0; padding: 2px; }
 .lumi-side .lumi-emoji { font-size: 1.35em; }
 .lumi-side .lumi-layer { border-radius: 8px; padding: 0 2px; }
+.lumi-side .lumi-layer.drop { border-top: 2px solid @theme_selected_bg_color; }
 .lumi-side .lumi-layer.chosen { background: alpha(@theme_selected_bg_color, 0.18); }
 .lumi-side .lumi-layer button { min-width: 0; min-height: 24px; padding: 0 3px; }
 .lumi-side .linked > button { min-width: 0; padding-left: 4px; padding-right: 4px; }
@@ -501,6 +502,18 @@ class Window(Gtk.ApplicationWindow):
         else:
             self._sync()
 
+    def _lite_for(self, seconds):
+        """Blur and mosaic show as plain shapes until `seconds` after the last change, then are drawn for real."""
+        self.view.set_lite(True)
+        if getattr(self, "_lite_timer", 0):
+            GLib.source_remove(self._lite_timer)
+
+        def done():
+            self._lite_timer = 0
+            self.view.set_lite(False)
+            return False
+        self._lite_timer = GLib.timeout_add(int(seconds * 1000), done)
+
     def _repeating(self, what):
         key, at = self._last_change
         return bool(what) and key == (self.current(), what) and time.monotonic() - at < 1.0
@@ -582,7 +595,7 @@ class Window(Gtk.ApplicationWindow):
                 if name in layer or name in ANY_STYLE or \
                         (layer["kind"] == "text" and name in TEXT_STYLE) or (shape and name in SHAPE_STYLE) or \
                         (layer["kind"] in ("rect", "text") or blurry) and name == "round" or \
-                        (blurry and name == "oval"):
+                        (blurry and name == "oval") or (layer["kind"] == "ellipse" and name == "form"):
                     new[name] = value
                     if name == "round":
                         new.pop("radii", None)            # the slider sets all four corners at once
@@ -590,6 +603,8 @@ class Window(Gtk.ApplicationWindow):
             if new != layer:
                 layers[i] = new
         if touched and tuple(layers) != self.view.layers:
+            if any(layers[i]["kind"] in ("blur", "mosaic") for i in picks):
+                self._lite_for(0.45)                      # a plain shape while it is adjusted: no lag
             self._put_layers(layers, touched, quick=True)
 
     def set_sticker(self, sticker):
@@ -710,6 +725,21 @@ class Window(Gtk.ApplicationWindow):
         elif self.view.selected == i + step:
             self.view.selected = i
         self._put_layers(layers)
+
+    def layer_reorder(self, src, dst):
+        """A layer dragged in the list onto another one: it takes that place."""
+        n = len(self.view.layers)
+        if src == dst or not (0 <= src < n and 0 <= dst < n):
+            return
+        order = list(range(n))
+        order.insert(dst, order.pop(src))                 # order[new] = old
+        layers = [self.view.layers[o] for o in order]
+        where = {old: new for new, old in enumerate(order)}
+        picks = [where[k] for k in self.view.picks if k in where]
+        selected = where.get(self.view.selected) if self.view.selected is not None else None
+        self._put_layers(layers)
+        self.view.picks, self.view.selected = picks, selected
+        self._sync_panel()
 
     def layer_delete(self, i):
         gone = set(self._picks()) if i in self._picks() else {i}

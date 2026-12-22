@@ -345,3 +345,16 @@ class StrokeTest(unittest.TestCase):
             return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, **extra),), None).getpixel((22, 50))[:3]
         self.assertEqual(at_edge(), (255, 0, 0))                         # the line over the fill
         self.assertEqual(at_edge(order="stroke_first"), (0, 0, 255))     # the fill over the line's inner half
+
+
+class FormTest(unittest.TestCase):
+    def test_every_form_paints_inside_its_box(self):
+        for form, _name in markup.FORMS:
+            layer = {"kind": "ellipse", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#ff0000", "width": 0.01, "fill": True,
+                     "fill_color": "#ff0000", "stroke": False, "form": form}
+            im = markup.compose(Image.new("RGB", (100, 100), "white"), (layer,), None)
+            self.assertEqual(im.getpixel((50, 55))[:3] == (255, 0, 0), True, form)      # the middle is filled
+            self.assertEqual(im.getpixel((5, 5))[:3], (255, 255, 255), form)
+        tri = dict(layer, form="triangle")
+        im = markup.compose(Image.new("RGB", (100, 100), "white"), (tri,), None)
+        self.assertEqual(im.getpixel((22, 22))[:3], (255, 255, 255))                   # a triangle's top corner is empty

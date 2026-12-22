@@ -4,7 +4,7 @@ import math
 from gi.repository import Gtk
 
 TOOLS = (("select", "Select, move, resize  (hold Ctrl with any tool)"), ("pen", "Draw"), ("highlight", "Highlight"), ("line", "Line"),
-         ("arrow", "Arrow"), ("rect", "Rectangle"), ("ellipse", "Circle / mark an area"), ("number", "Numbered marker"),
+         ("arrow", "Arrow"), ("rect", "Rectangle"), ("ellipse", "Circle / mark an area"), ("shape", "Special shapes (star, triangle, heart...)"), ("number", "Numbered marker"),
          ("text", "Text (drag a frame)"), ("blur", "Blur"), ("mosaic", "Mosaic"), ("sticker", "Sticker"),
          ("background", "Background"))
 
@@ -66,6 +66,13 @@ def glyph(name):
             cr.scale(7.5, 6)
             cr.arc(0, 0, 1, 0, 2 * math.pi)
             cr.restore()
+            cr.stroke()
+        elif name == "shape":
+            for i in range(10):
+                a = -math.pi / 2 + i * math.pi / 5
+                d = 7.8 if i % 2 == 0 else 3.4
+                (cr.move_to if i == 0 else cr.line_to)(10 + d * math.cos(a), 10.6 + d * math.sin(a))
+            cr.close_path()
             cr.stroke()
         elif name == "number":
             cr.arc(10, 10, 7.5, 0, 2 * math.pi)

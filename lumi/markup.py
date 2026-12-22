@@ -620,6 +620,48 @@ def _star(cr, x, y, r):
     cr.close_path()
 
 
+FORMS = (("ellipse", "Ellipse"), ("triangle", "Triangle"), ("diamond", "Diamond"), ("pentagon", "Pentagon"),
+         ("hexagon", "Hexagon"), ("star", "Star"), ("star4", "Four-point star"), ("heart", "Heart"),
+         ("arrow", "Arrow"), ("cross", "Cross"))
+
+
+def _regular(n, start=-math.pi / 2, inner=None):
+    pts = []
+    for i in range(n * (2 if inner else 1)):
+        a = start + i * math.pi * (1 if inner else 2) / n
+        d = 1.0 if not inner or i % 2 == 0 else inner
+        pts.append((d * math.cos(a), d * math.sin(a)))
+    lo_x, hi_x = min(p[0] for p in pts), max(p[0] for p in pts)
+    lo_y, hi_y = min(p[1] for p in pts), max(p[1] for p in pts)
+    return [((px - lo_x) / (hi_x - lo_x), (py - lo_y) / (hi_y - lo_y)) for px, py in pts]
+
+
+_FORMS = {
+    "triangle": [(0.5, 0), (1, 1), (0, 1)],
+    "diamond": [(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5)],
+    "pentagon": _regular(5),
+    "hexagon": _regular(6, 0),
+    "star": _regular(5, inner=0.4),
+    "star4": _regular(4, inner=0.4),
+    "arrow": [(0, 0.3), (0.55, 0.3), (0.55, 0), (1, 0.5), (0.55, 1), (0.55, 0.7), (0, 0.7)],
+    "cross": [(1 / 3, 0), (2 / 3, 0), (2 / 3, 1 / 3), (1, 1 / 3), (1, 2 / 3), (2 / 3, 2 / 3), (2 / 3, 1), (1 / 3, 1),
+              (1 / 3, 2 / 3), (0, 2 / 3), (0, 1 / 3), (1 / 3, 1 / 3)],
+}
+
+
+def form_path(cr, form, x, y, w, h):
+    """A special shape (a polygon, a star, a heart...) filling the box, as the current path."""
+    if form == "heart":
+        cr.move_to(x + w / 2, y + h)
+        cr.curve_to(x - w * 0.15, y + h * 0.55, x + w * 0.1, y - h * 0.1, x + w / 2, y + h * 0.28)
+        cr.curve_to(x + w * 0.9, y - h * 0.1, x + w * 1.15, y + h * 0.55, x + w / 2, y + h)
+        cr.close_path()
+        return
+    for i, (fx, fy) in enumerate(_FORMS[form]):
+        (cr.move_to if i == 0 else cr.line_to)(x + fx * w, y + fy * h)
+    cr.close_path()
+
+
 JOINS = {"miter": cairo.LINE_JOIN_MITER, "round": cairo.LINE_JOIN_ROUND, "bevel": cairo.LINE_JOIN_BEVEL}
 CAPS = {"butt": cairo.LINE_CAP_BUTT, "round": cairo.LINE_CAP_ROUND, "square": cairo.LINE_CAP_SQUARE}
 
@@ -628,7 +670,7 @@ def stroke_styled(cr, layer, line):
     """Stroke the current path as solid, dashed, dotted... or as a row of little hearts or stars."""
     style, gap = layer.get("dash", "solid"), layer.get("gap", 1.0)
     unit = max(line, 1.0)
-    join = layer.get("join") or ("miter" if layer["kind"] == "rect" else "round")
+    join = layer.get("join") or ("miter" if layer["kind"] == "rect" or layer.get("form") else "round")
     cr.set_line_join(JOINS[join])
     cr.set_miter_limit(4.0)
     cap = CAPS.get(layer.get("cap"))
@@ -759,6 +801,8 @@ def _paint_layer(cr, layer, width, height):
                 base = min(w, h) * layer.get("round", 0.08)      # a sharp corner stays sharp when the line moves out
                 rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, base + d) if base > 0 else 0.0,
                         radii_px(layer, w, h, d))
+            elif layer.get("form") in _FORMS or layer.get("form") == "heart":
+                form_path(cr, layer["form"], x0 - d, y0 - d, w + 2 * d, h + 2 * d)
             else:
                 cr.save()
                 cr.translate(x0 + w / 2, y0 + h / 2)

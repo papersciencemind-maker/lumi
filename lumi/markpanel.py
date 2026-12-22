@@ -6,6 +6,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from . import gradient as gradients, markup
 from .colorwell import ColorWell
+from .fontpicker import FontPicker
 from .panel_parts import section
 
 SIZES = {"text": ("text_size", 0.035, 0.0025), "number": ("number_size", 0.05, 0.0025),
@@ -48,6 +49,25 @@ def _slider(label, changed, low=1, high=100, shown=None):
         if grab:
             scale.grab_focus()
     value.connect("activate", lambda *_: typed(grab=True))
+    def digits(_c, keyval, _code, state):
+        """Digits go straight in, so an input method (Telex, VNI...) never sees them and cannot double them."""
+        if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+            return False
+        char = chr(Gdk.keyval_to_unicode(keyval)) if Gdk.keyval_to_unicode(keyval) else ""
+        if not char or not char.isprintable():
+            return False                                   # Backspace, arrows, Return, Tab...
+        if char in "0123456789.-%":
+            if value.get_selection_bounds():
+                a, b = value.get_selection_bounds()
+                value.delete_text(a, b)
+                value.set_position(a)
+            pos = value.get_position()
+            value.set_position(value.insert_text(char, -1, pos))
+        return True                                        # letters are not numbers: nothing to type
+    keys = Gtk.EventControllerKey()
+    keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", digits)
+    value.add_controller(keys)
     focus = Gtk.EventControllerFocus()
     focus.connect("leave", typed)
     focus.connect("enter", lambda *_: GLib.idle_add(value.select_region, 0, -1))   # typing replaces the number
@@ -150,10 +170,7 @@ class MarkPanel(Gtk.Box):
 
         # text
         self.text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.font = Gtk.FontDialogButton(dialog=Gtk.FontDialog(), level=Gtk.FontLevel.FAMILY, use_font=True,
-                                         hexpand=True)
-        self.font.connect("notify::font-desc", lambda b, _p: self.loading or owner.set_style(
-            "font", b.get_font_desc().get_family() or "Sans"))
+        self.font = FontPicker(lambda family: self.loading or owner.set_style("font", family))
         self.text_box.append(self.font)
         row = Gtk.Box(spacing=4, homogeneous=True)
         self.bold = _toggle("B", "Bold", lambda on: self.loading or owner.set_style("bold", on))
@@ -203,6 +220,12 @@ class MarkPanel(Gtk.Box):
         self.marker = Gtk.CheckButton(label="Highlighter (see-through, wide)")
         self.marker.connect("toggled", lambda b: self.loading or owner.set_style("marker", b.get_active()))
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
+        self.form_row = Gtk.Box(spacing=8)
+        self.form_row.append(Gtk.Label(label="Shape", xalign=0, hexpand=True))
+        self.form = Gtk.DropDown.new_from_strings([name for _k, name in markup.FORMS])
+        self.form.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
+            "form", markup.FORMS[d.get_selected()][0]))
+        self.form_row.append(self.form)
         self.blur_shape_row = Gtk.Box(spacing=8)
         self.blur_shape_row.append(Gtk.Label(label="Shape", xalign=0, hexpand=True))
         self.blur_shape = Gtk.DropDown.new_from_strings(["Rectangle", "Ellipse"])
@@ -224,7 +247,7 @@ class MarkPanel(Gtk.Box):
         self.squircle.connect("notify::active", lambda sw, _p: self.loading or owner.set_squircle(sw.get_active()))
         self.squircle_row.append(self.squircle)
         self.style_box.append(self.squircle_row)
-        for w in (self.opacity, self.thickness, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
+        for w in (self.opacity, self.thickness, self.form_row, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
                   self.shape_box, self.shape_box.join_row, self.shape_box.cap_row, self.clip):
             self.style_box.append(w)
         self.no_style = Gtk.Label(label="Choose a tool or a layer to style it.", xalign=0, wrap=True)
@@ -602,6 +625,9 @@ class MarkPanel(Gtk.Box):
         self.squircle.set_active(markup.SQUIRCLE)
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
+        self.form_row.set_visible(kind == "ellipse" and bool(layer) or kind == "shape")
+        if kind == "shape":
+            kind = "ellipse"
         shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")
         self.no_style.set_visible(not (kind in COLOURED or kind in ("blur", "mosaic", "sticker", "number")))
         self.colours.set_visible(kind in COLOURED and kind not in ("rect", "ellipse", "text"))
@@ -638,6 +664,9 @@ class MarkPanel(Gtk.Box):
         self.corners.scale.set_value(value("round", 0.0 if kind in ("blur", "mosaic") else
                                            0.15 if kind == "text" else 0.08) * 200)
         self.blur_shape.set_selected(1 if value("oval", False) else 0)
+        forms = [k for k, _n in markup.FORMS]
+        wanted = value("form", "star" if tool == "shape" and not layer else "ellipse")
+        self.form.set_selected(forms.index(wanted) if wanted in forms else 0)
         for key, row, default in (("join", self.shape_box.join_row, "miter" if kind == "rect" else "round"),
                                   ("cap", self.shape_box.cap_row, "butt"), ("order", self.order_row, "fill_first")):
             row.buttons[value(key, default)].set_active(True)
@@ -681,8 +710,7 @@ class MarkPanel(Gtk.Box):
         self.bold.set_active(bool(value("bold", True)))
         self.italic.set_active(bool(value("italic", False)))
         self.aligns[int(value("align", 1))].set_active(True)
-        self.font.set_font_desc(__import__("gi").repository.Pango.FontDescription.from_string(
-            value("font", "Sans")))
+        self.font.set_family(value("font", "Sans"))
         self.strength.scale.set_value(value("strength", 0.02 if kind == "mosaic" else 0.012,
                                             "cell" if kind == "mosaic" else "strength") / 0.0004)
         if kind in SIZES:
@@ -758,6 +786,8 @@ class MarkPanel(Gtk.Box):
         for i in range(len(layers) - 1, -1, -1):
             layer = layers[i]
             name = markup.NAMES[layer["kind"]]
+            if layer.get("form"):
+                name = dict(markup.FORMS).get(layer["form"], name)
             if layer["kind"] == "text":
                 name = "“%s”" % layer["text"]
             elif layer["kind"] == "number":
@@ -782,6 +812,16 @@ class MarkPanel(Gtk.Box):
             rename = Gtk.GestureClick()
             rename.connect("pressed", lambda g, n, x, y, i=i, lab=label: n == 2 and self._rename(i, lab))
             label.add_controller(rename)
+            drag = Gtk.DragSource(actions=Gdk.DragAction.MOVE)
+            drag.connect("prepare", lambda _s, _x, _y, i=i: Gdk.ContentProvider.new_for_value("lumi-layer:%d" % i))
+            drag.connect("drag-begin", lambda s, _d, row=row: s.set_icon(Gtk.WidgetPaintable.new(row), 10, 10))
+            row.add_controller(drag)
+            drop = Gtk.DropTarget.new(str, Gdk.DragAction.MOVE)
+            drop.connect("enter", lambda _t, _x, _y, row=row: (row.add_css_class("drop"), Gdk.DragAction.MOVE)[1])
+            drop.connect("leave", lambda _t, row=row: row.remove_css_class("drop"))
+            drop.connect("drop", lambda _t, text, _x, _y, i=i: text.startswith("lumi-layer:") and
+                         (self.owner.layer_reorder(int(text.split(":")[1]), i), True)[1])
+            row.add_controller(drop)
             row.append(eye)
             row.append(label)
             lock = Gtk.ToggleButton(icon_name="changes-prevent-symbolic" if layer.get("locked") else
