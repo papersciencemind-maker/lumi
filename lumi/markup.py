@@ -42,7 +42,7 @@ RATIOS = (("Auto", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 3 / 2), ("16:9",
           ("9:16", 9 / 16))
 # l, r, t, b: space between the picture and the edge of the result, as fractions of the picture's long side
 NEW_BACKDROP = {"bg": "sunset", "color": "#5e5ce6", "image": None, "l": 0.06, "r": 0.06, "t": 0.06, "b": 0.06,
-                "radius": 0.015, "shadow": 40, "bg_radius": 0.0}
+                "radius": 0.015, "shadow": 35, "shadow_size": 0.015, "bg_radius": 0.0}
 ALIGNS = ((0, 0), (0.5, 0), (1, 0), (0, 0.5), (0.5, 0.5), (1, 0.5), (0, 1), (0.5, 1), (1, 1))
 
 
@@ -294,6 +294,17 @@ def _sticker(cr, layer, x0, y0, x1, y1):
 
 def paint_layer(cr, layer, width, height):
     """Any layer but blur, in picture pixel coordinates."""
+    opacity = layer.get("opacity", 1.0)
+    if opacity >= 0.999:
+        _paint_layer(cr, layer, width, height)
+        return
+    cr.push_group()
+    _paint_layer(cr, layer, width, height)
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(opacity)
+
+
+def _paint_layer(cr, layer, width, height):
     kind = layer["kind"]
     long_side = max(width, height)
     pts = [(x * width, y * height) for x, y in layer["pts"]]
@@ -471,7 +482,7 @@ def paint_frame(cr, width, height, backdrop):
     paint_background(cr, w, h, backdrop, backdrop.get("bg_radius", 0) * long_side)
     cr.restore()
     paint_shadow(cr, 0, 0, width, height, backdrop["radius"] * long_side, backdrop["shadow"],
-                 min(min(backdrop["l"], backdrop["r"], backdrop["t"], backdrop["b"]) + 0.02, 0.05) * long_side)
+                 backdrop.get("shadow_size", 0.015) * long_side)
 
 
 def compose(im, layers, backdrop):

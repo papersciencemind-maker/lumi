@@ -10,13 +10,13 @@ TOOLS = (("select", "Select and move"), ("pen", "Draw"), ("highlight", "Highligh
 
 def glyph(name):
     """A small line icon drawn here, so it does not depend on the icon theme."""
-    area = Gtk.DrawingArea(content_width=26, content_height=26)
+    area = Gtk.DrawingArea(content_width=22, content_height=22)
 
     def draw(widget, cr, w, h):
         cr.scale(w / 20.0, h / 20.0)
         c = widget.get_color()
         cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
-        cr.set_line_width(1.7)
+        cr.set_line_width(1.25)
         cr.set_line_cap(1)
         cr.set_line_join(1)
 
@@ -102,8 +102,8 @@ def glyph(name):
 
 class Toolbar(Gtk.Box):
     def __init__(self, picked, undo, redo):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=False, halign=Gtk.Align.START)
-        self.add_css_class("lumi-tools")
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=2, halign=Gtk.Align.CENTER, valign=Gtk.Align.START)
+        self.add_css_class("lumi-toolpill")
         self.buttons = {}
         self.loading = False
         first = None
@@ -118,7 +118,7 @@ class Toolbar(Gtk.Box):
             b.connect("toggled", lambda b, n=name: b.get_active() and not self.loading and picked(n))
             self.buttons[name] = b
             self.append(b)
-        self.append(Gtk.Separator(margin_top=4, margin_bottom=4))
+        self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4, margin_top=6, margin_bottom=6))
         for name, tip, run in (("undo", "Undo (Ctrl+Z)", undo), ("redo", "Redo (Ctrl+Shift+Z)", redo)):
             b = Gtk.Button(child=glyph(name), tooltip_text=tip)
             b.add_css_class("flat")

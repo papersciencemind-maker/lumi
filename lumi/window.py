@@ -41,13 +41,16 @@ CSS = b"""
 .lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
 .lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
 .lumi-grip { min-width: 7px; }
-.lumi-tools { padding: 8px 7px; border-right: 1px solid alpha(currentColor, 0.10); }
-.lumi-tools button { min-width: 42px; min-height: 42px; padding: 0; margin: 0; border-radius: 12px; }
+.lumi-toolpill { margin: 10px; padding: 4px 6px; border-radius: 14px; background: alpha(@window_bg_color, 0.95);
+  box-shadow: 0 2px 12px alpha(black, 0.28), 0 0 0 1px alpha(currentColor, 0.10); }
+.lumi-toolpill button { min-width: 34px; min-height: 34px; padding: 0; margin: 0; border-radius: 10px; }
+.lumi-left { border-right: 1px solid alpha(currentColor, 0.10); }
 .lumi-side .lumi-subtitle { font-weight: 700; opacity: 0.8; }
 .lumi-side .lumi-align { min-width: 0; min-height: 0; padding: 2px 6px; font-size: 0.8em; }
+.lumi-side .lumi-chip { min-width: 0; min-height: 0; padding: 4px 2px; border-radius: 8px; }
 .lumi-side .lumi-bold label { font-weight: 800; }
 .lumi-side .lumi-italic label { font-style: italic; }
-.lumi-tools button:checked { background: @theme_selected_bg_color; color: white; }
+.lumi-toolpill button:checked { background: @theme_selected_bg_color; color: white; }
 .lumi-side flowboxchild { padding: 0; min-height: 0; }
 .lumi-side .lumi-swatch, .lumi-side .lumi-emoji, .lumi-side .lumi-small { min-width: 0; min-height: 0; padding: 2px; }
 .lumi-side .lumi-emoji { font-size: 1.35em; }
@@ -149,6 +152,8 @@ class Window(Gtk.ApplicationWindow):
         stage = Gtk.Overlay(child=self.view)
         stage.add_css_class("lumi-stage")
         stage.add_overlay(self.message)
+        self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo)
+        self.toolbar.set_visible(False)
         stage.set_hexpand(True)
 
         # side by side: the original in a second view that follows the first
@@ -168,7 +173,11 @@ class Window(Gtk.ApplicationWindow):
         stage.add_overlay(self.after_tag)
         self.stages = Gtk.Box(spacing=2, vexpand=True)
         self.stages.append(self.before_stage)
-        self.stages.append(stage)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        column.append(self.toolbar)
+        stage.set_vexpand(True)
+        column.append(stage)
+        self.stages.append(column)
 
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", self._tile_setup)
@@ -239,10 +248,13 @@ class Window(Gtk.ApplicationWindow):
                                           transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT)
         # without this the sliders' wish to grow spreads to the panel, which then takes half the window
         self.side_revealer.set_hexpand(False)
-        self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo)
-        self.toolbar.set_visible(False)
+        left = Gtk.ScrolledWindow(child=self.panel.marks.left, hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=262)
+        left.add_css_class("lumi-side")
+        left.add_css_class("lumi-left")
+        self.left_revealer = Gtk.Revealer(child=left, transition_duration=180, hexpand=False,
+                                          transition_type=Gtk.RevealerTransitionType.SLIDE_RIGHT)
         row = Gtk.Box()
-        row.append(self.toolbar)
+        row.append(self.left_revealer)
         row.append(box)
         row.append(self.side_revealer)
         self.set_child(row)
@@ -360,6 +372,7 @@ class Window(Gtk.ApplicationWindow):
         panel.compare_row.set_visible(self.show_edit)
         panel.reset_button.set_label("Clear" if self.show_mark else "Reset")
         self.toolbar.set_visible(self.show_mark and not self.is_fullscreen())
+        self.left_revealer.set_reveal_child(self.show_mark and self.tool == "background" and not self.is_fullscreen())
         panel.details.set_visible(self.show_info)
         editable = self._editable()
         panel.tools.set_sensitive(editable)
@@ -498,7 +511,7 @@ class Window(Gtk.ApplicationWindow):
         name = {"text_size": "size", "number_size": "size", "sticker_size": "size"}.get(key, key)
         if name == "width" and layer["kind"] == "highlight":
             value *= 4
-        if name not in layer and not (layer["kind"] == "text" and name in TEXT_STYLE) and \
+        if name not in layer and name != "opacity" and not (layer["kind"] == "text" and name in TEXT_STYLE) and \
                 not (layer["kind"] == "rect" and name == "round"):
             return
         if layer.get(name) != value:
