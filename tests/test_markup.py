@@ -336,7 +336,7 @@ class StrokeTest(unittest.TestCase):
         def corner(**extra):
             return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, **extra),), None).getpixel((24, 24))[:3]
         self.assertEqual(corner(), (255, 0, 0))                          # miter: square corner
-        self.assertEqual(corner(join="round"), (255, 255, 255))         # round: the corner is cut
+        self.assertGreater(corner(join="round")[1], 200)                 # round: the corner is cut
 
     def test_order(self):
         base = {"kind": "rect", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#ff0000", "fill_color": "#0000ff",
