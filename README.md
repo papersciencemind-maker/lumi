@@ -35,6 +35,10 @@ Shapes can be solid, dashed, dotted, dash-dot, or made of hearts or stars (with 
 can be turned into a see-through highlighter. Dragged layers snap to the picture's edges and middle, to other layers
 and to equal gaps (toggle the snap button; hold Shift to move freely).
 
+Rectangles and circles can have a fill (one colour or a gradient with any number of colours, each with its own
+opacity, at any angle) and an outline with its own colour. Shift + click, or Shift + drag a frame, or Ctrl+A chooses
+several layers: they move together and can be aligned to each other or spread evenly.
+
 **Background** (same set as GlassDeck's snip editor, plus your own pictures and folders): colours, plain, any colour,
 transparent; size and shape of the background, margins, picture position, rounded corners, shadow, title and
 caption. Drag the edges of the background on the image, or drag the picture inside it. The panel can be folded

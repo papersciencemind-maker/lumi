@@ -82,6 +82,7 @@ class Item(GObject.Object):
         self.texture = None
 
 
+SHAPE_STYLE = ("fill", "stroke", "fill_color", "gradient")
 TEXT_STYLE = ("font", "bold", "italic", "align", "shadow", "outline", "fill")
 
 
@@ -387,6 +388,7 @@ class Window(Gtk.ApplicationWindow):
         if self.show_mark:
             v = self.view
             size = markup.canvas(v.picture.width, v.picture.height, e["backdrop"])[:2] if v.picture else None
+            panel.marks.picks = list(v.picks)
             panel.marks.refresh(self.tool, e["layers"], v.selected, e["backdrop"], self.style, size,
                                 (v.picture.width, v.picture.height) if v.picture else None)
             chosen = e["layers"][v.selected] if v.selected is not None and v.selected < len(e["layers"]) else None
@@ -507,27 +509,42 @@ class Window(Gtk.ApplicationWindow):
         self.view.set_tool(name)
         self._sync_panel()
 
+    def _picks(self):
+        return [i for i in self.view.picks if i < len(self.view.layers)]
+
     def _selection(self):
         i = self.view.selected
         return i if i is not None and i < len(self.view.layers) else None
 
     def set_style(self, key, value):
-        self.style[key] = value
-        i = self._selection()
-        if i is None or not self._editable():
+        self.set_styles({key: value})
+
+    def set_styles(self, changes):
+        """Remember the style for what is drawn next, and apply it to every chosen layer it makes sense for."""
+        self.style.update(changes)
+        picks = self._picks()
+        if not picks or not self._editable():
             return
-        layer = self.view.layers[i]
-        name = {"text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}.get(key, key)
-        if name == "width" and layer["kind"] == "highlight":
-            value *= 4
-        if name not in layer and name not in ("opacity", "dash", "gap", "marker") and \
-                not (layer["kind"] == "text" and name in TEXT_STYLE) and \
-                not (layer["kind"] == "rect" and name == "round"):
-            return
-        if layer.get(name) != value:
-            layers = list(self.view.layers)
-            layers[i] = dict(layer, **{name: value})
-            self._put_layers(layers, name)
+        names = {"text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}
+        layers = list(self.view.layers)
+        touched = None
+        for i in picks:
+            layer = layers[i]
+            new = dict(layer)
+            for key, value in changes.items():
+                name = names.get(key, key)
+                if name == "width" and layer["kind"] == "highlight":
+                    value *= 4
+                shape = layer["kind"] in ("rect", "ellipse")
+                if name in layer or name in ("opacity", "dash", "gap", "marker") or \
+                        (layer["kind"] == "text" and name in TEXT_STYLE) or (shape and name in SHAPE_STYLE) or \
+                        (layer["kind"] == "rect" and name == "round"):
+                    new[name] = value
+                    touched = name
+            if new != layer:
+                layers[i] = new
+        if touched and tuple(layers) != self.view.layers:
+            self._put_layers(layers, touched)
 
     def set_sticker(self, sticker):
         self.style["sticker"] = sticker
@@ -570,12 +587,11 @@ class Window(Gtk.ApplicationWindow):
         self.set_style("align", how)
 
     def align_layer(self, how):
-        i = self._selection()
-        if i is None or not self.view.picture:
+        picks = self._picks()
+        if not picks or not self.view.picture:
             return
-        layers = list(self.view.layers)
-        layers[i] = markup.aligned_layer(layers[i], how, self.view.picture.width, self.view.picture.height)
-        self._put_layers(layers)
+        self._put_layers(markup.aligned_layers(self.view.layers, picks, how, self.view.picture.width,
+                                               self.view.picture.height))
 
     def nudge(self, dx, dy, picture):
         """Arrow keys while marking up: move the picture inside the background, or the chosen layer (pixels)."""
@@ -604,9 +620,12 @@ class Window(Gtk.ApplicationWindow):
         from .chooser import BackgroundChooser
         BackgroundChooser(self, lambda p: self.set_backdrop({"bg": "image", "image": p})).present()
 
-    def layer_select(self, i):
+    def layer_select(self, i, add=False):
         self.pick_tool("select")
-        self.view.select(i)
+        if add:
+            self.view.toggle(i)
+        else:
+            self.view.select(i)
 
     def layer_hidden(self, i, hidden):
         layers = list(self.view.layers)
@@ -623,10 +642,9 @@ class Window(Gtk.ApplicationWindow):
         self._put_layers(layers)
 
     def layer_delete(self, i):
-        layers = list(self.view.layers)
-        del layers[i]
+        gone = set(self._picks()) if i in self._picks() else {i}
         self.view.selected = None
-        self._put_layers(layers)
+        self._put_layers([l for k, l in enumerate(self.view.layers) if k not in gone])
 
     def _step(self, taken, kept):
         path = self.current()
@@ -1257,6 +1275,9 @@ class Window(Gtk.ApplicationWindow):
             if name in ("Delete", "KP_Delete", "BackSpace"):   # never the file while drawing
                 if self._selection() is not None:
                     self.layer_delete(self._selection())
+                return True
+            if state & Gdk.ModifierType.CONTROL_MASK and name in ("a", "A"):
+                self.view.select_all()
                 return True
             if name == "Escape":
                 if self._selection() is not None:

@@ -46,7 +46,8 @@ class ImageView(Gtk.Widget):
         self.hide_markup = False
         self.tool = None                       # None: not marking up
         self.style = {}                        # colour, sizes... for what is drawn next
-        self.selected = None
+        self.picks = []                        # indices of the chosen layers, the last one is the main one
+        self.marquee = None
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
         self.snap = True                       # dragged layers click onto edges, middles and equal gaps
         self.guides = []
@@ -110,7 +111,7 @@ class ImageView(Gtk.Widget):
         self.picture = picture
         self.texture = picture.texture if picture else None
         self.detail = None
-        self.layers, self.backdrop, self.selected, self._mode = (), None, None, None
+        self.layers, self.backdrop, self.picks, self._mode = (), None, [], None
         self.turns = 0
         self.ox = self.oy = 0.0
         self.fit = True
@@ -323,7 +324,7 @@ class ImageView(Gtk.Widget):
             picture()
         if frame and self.tool in ("background", "select"):
             self._snapshot_grips(snapshot, frame, s)
-        if not self.crop and not self.hide_markup and (self.layers or self.selected is not None):
+        if not self.crop and not self.hide_markup and (self.layers or self.picks):
             self._snapshot_layers(snapshot, picture, s, left + sw * s / 2, top + sh * s / 2)
         snapshot.restore()
         if self.crop:
@@ -382,14 +383,16 @@ class ImageView(Gtk.Widget):
             a, b, c, d = b, -c, d, -a
         area = Graphene.Rect().init(a, b, max(1, c - a), max(1, d - b))
 
-        def paint(layers, selected=None):
+        def paint(layers, selected=()):
             cr = snapshot.append_cairo(area)
             cr.translate(-width * s / 2, -height * s / 2)
             cr.scale(s, s)
             for layer in layers:
                 markup.paint_layer(cr, layer, width, height)
+            for layer in selected:
+                self._paint_selection(cr, layer, s, len(selected) == 1)
             if selected:
-                self._paint_selection(cr, selected, s)
+                self._paint_guides(cr, s)
 
         waiting = []
         for layer in self.layers:
@@ -414,9 +417,9 @@ class ImageView(Gtk.Widget):
                 picture()
                 snapshot.pop()
                 snapshot.pop()
-        chosen = None
-        if (self.tool == "select" or self.editing) and self.selected is not None and self.selected < len(self.layers):
-            chosen = self.layers[self.selected]
+        chosen = []
+        if self.tool == "select" or self.editing:
+            chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
         if waiting or chosen:
             paint(waiting, chosen)
 
@@ -444,8 +447,7 @@ class ImageView(Gtk.Widget):
                                                GLib.Bytes.new(small.tobytes()), small.width * 3)
         return cache[key]
 
-    def _paint_selection(self, cr, layer, s):
-        width, height = self.picture.width, self.picture.height
+    def _paint_guides(self, cr, s):
         cr.set_line_width(1.2 / s)
         cr.set_source_rgb(1.0, 0.18, 0.55)
         for kind, at, a, b in self.guides:                       # snap guides
@@ -456,6 +458,16 @@ class ImageView(Gtk.Widget):
                 cr.move_to(a, at)
                 cr.line_to(b, at)
             cr.stroke()
+        if self.marquee:
+            x0, y0, x1, y1 = self.marquee
+            cr.set_source_rgba(0.04, 0.52, 1.0, 0.15)
+            cr.rectangle(x0, y0, x1 - x0, y1 - y0)
+            cr.fill_preserve()
+            cr.set_source_rgb(0.04, 0.52, 1.0)
+            cr.stroke()
+
+    def _paint_selection(self, cr, layer, s, with_handles=True):
+        width, height = self.picture.width, self.picture.height
         x0, y0, x1, y1 = markup.box(layer, width, height)
         cr.set_line_width(1.5 / s)
         for colour, offset in (((1, 1, 1), 0), ((0.04, 0.52, 1.0), 5 / s)):
@@ -464,7 +476,7 @@ class ImageView(Gtk.Widget):
             cr.rectangle(x0, y0, x1 - x0, y1 - y0)
             cr.stroke()
         cr.set_dash([])
-        for x, y in markup.handles(layer, width, height).values():
+        for x, y in (markup.handles(layer, width, height).values() if with_handles else ()):
             cr.arc(x, y, 6 / s, 0, 2 * math.pi)
             cr.set_source_rgb(1, 1, 1)
             cr.fill_preserve()
@@ -477,8 +489,7 @@ class ImageView(Gtk.Widget):
         resized = ((self.backdrop is None) != (backdrop is None) or
                    (backdrop and self.backdrop and [backdrop[k] for k in sides] != [self.backdrop[k] for k in sides]))
         self.layers, self.backdrop = tuple(layers), backdrop
-        if self.selected is not None and self.selected >= len(self.layers):
-            self.selected = None
+        self.picks = [i for i in self.picks if i < len(self.layers)]
         if resized and self.picture and not self.crop and self._mode not in ("edge", "slide"):
             self._stop_zoom()
             self.ox = self.oy = 0.0
@@ -508,6 +519,28 @@ class ImageView(Gtk.Widget):
         self._redraw()
         self.emit("picked")
 
+    @property
+    def selected(self):
+        return self.picks[-1] if self.picks else None
+
+    @selected.setter
+    def selected(self, index):
+        self.picks = [] if index is None else [index]
+
+    def toggle(self, index):
+        """Add a layer to the choice, or take it out again (Shift + click)."""
+        if index in self.picks:
+            self.picks.remove(index)
+        else:
+            self.picks.append(index)
+        self._redraw()
+        self.emit("picked")
+
+    def select_all(self):
+        self.picks = [i for i, l in enumerate(self.layers) if not l.get("hidden")]
+        self._redraw()
+        self.emit("picked")
+
     def _to_picture(self, x, y):
         """Widget point -> picture pixel (drawing happens with the view unturned)."""
         px, py, pw, ph = self._picture_box()
@@ -522,6 +555,9 @@ class ImageView(Gtk.Widget):
             layer["pts"] = ((fx, fy), (fx, fy)) if kind not in markup.STROKES else ((fx, fy),)
             layer["width"] = st.get("width", 0.006) * (4 if kind == "highlight" else 1)
             layer["fill"] = st.get("fill", False)
+            if kind in ("rect", "ellipse"):
+                layer.update(stroke=st.get("stroke", True), fill_color=st.get("fill_color"),
+                             gradient=st.get("gradient"))
             if kind in ("pen", "line", "arrow", "rect", "ellipse"):
                 layer.update(dash=st.get("dash", "solid"), gap=st.get("gap", 1.0), marker=st.get("marker", False))
             if kind == "rect":
@@ -566,7 +602,7 @@ class ImageView(Gtk.Widget):
             return "slide"
         return None
 
-    def _mark_begin(self, x, y, ctrl=False):
+    def _mark_begin(self, x, y, ctrl=False, shift=False):
         self._mode = None
         self._before = self.layers
         self._at = (x, y)
@@ -577,15 +613,24 @@ class ImageView(Gtk.Widget):
         near = 9 / max(1e-6, self.zoom * self._unit())
         tool = "select" if ctrl else self.tool            # Ctrl: the pointer tool, whatever is chosen
         if tool == "select":
-            if self.selected is not None and self.selected < len(self.layers):
+            if len(self.picks) == 1 and self.selected < len(self.layers):
                 for name, (hx, hy) in markup.handles(self.layers[self.selected], width, height).items():
                     if math.hypot(px - hx, py - hy) <= near * 1.4:
                         self._mode, self._handle_name = "shape", name
                         return
             index = markup.hit(self.layers, px, py, width, height, near)
-            self.select(index)
+            if shift:                                        # Shift: add to the choice, or sweep a frame
+                if index is not None:
+                    self.toggle(index)
+                else:
+                    self._mode, self._marq0 = "marquee", (px, py)
+                return
+            if not (index is not None and index in self.picks and len(self.picks) > 1):
+                self.select(index)                           # (else: drag the whole choice)
             if index is not None:
-                self._mode, self._from = "move", self.layers[index]
+                self._mode = "move"
+                self._from = self.layers[index]
+                self._group = {i: self.layers[i] for i in self.picks}
             else:
                 self._mode = self._backdrop_grab(x, y) or "pan"
                 self._pan0 = (self.ox, self.oy)
@@ -619,15 +664,24 @@ class ImageView(Gtk.Widget):
         snapping = self.snap and not self._free and self._mode in ("move", "shape")
         if snapping:
             others = [markup.box(l, width, height) for i, l in enumerate(self._before)
-                      if i != self.selected and not l.get("hidden")]
+                      if i not in self.picks and not l.get("hidden")]
             limit = 7 / max(1e-6, self.zoom * self._unit())
+        if self._mode == "marquee":
+            x0, y0 = self._marq0
+            self.marquee = m = (min(x0, px), min(y0, py), max(x0, px), max(y0, py))
+            self.picks = [i for i, l in enumerate(self.layers) if not l.get("hidden") and
+                          (lambda b: b[0] < m[2] and b[2] > m[0] and b[1] < m[3] and b[3] > m[1])(
+                              markup.box(l, width, height))]
+            self._redraw()
+            return
         if self._mode == "move":
             sx, sy = self._to_picture(*self._at)
             mx, my = px - sx, py - sy
             if snapping:
-                mx, my, self.guides = markup.snap_move(markup.box(self._from, width, height), others, width, height,
-                                                       mx, my, limit)
-            layers[self.selected] = markup.moved(self._from, mx / width, my / height)
+                mine = markup.union_box(self._before, list(self._group), width, height)
+                mx, my, self.guides = markup.snap_move(mine, others, width, height, mx, my, limit)
+            for i, old in self._group.items():
+                layers[i] = markup.moved(old, mx / width, my / height)
         elif self._mode == "shape":
             name = self._handle_name
             if snapping and isinstance(name, str) and self._before[self.selected]["kind"] in markup.BOXES:
@@ -677,6 +731,11 @@ class ImageView(Gtk.Widget):
 
     def _mark_end(self):
         mode, self._mode = self._mode, None
+        if mode == "marquee":
+            self.marquee = None
+            self._redraw()
+            self.emit("picked")
+            return
         if self.guides:
             self.guides = []
             self._redraw()
@@ -808,7 +867,8 @@ class ImageView(Gtk.Widget):
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return
         if self.tool:
-            self._mark_begin(x, y, bool(g.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK))
+            state = g.get_current_event_state()
+            self._mark_begin(x, y, bool(state & Gdk.ModifierType.CONTROL_MASK), bool(state & Gdk.ModifierType.SHIFT_MASK))
             return
         self._drag0 = (self.ox, self.oy)
         if self.can_pan():

@@ -375,6 +375,54 @@ def snap_value(value, boxes, size, axis, limit):
     return (value + found[0], found[1]) if found else (value, None)
 
 
+def aligned_layers(layers, picks, how, width, height):
+    """Align the layers at `picks` (indices): one of them to the picture, several to each other (their joint box).
+    "hdist" / "vdist" spread three or more evenly between the outermost ones."""
+    layers = list(layers)
+    boxes = {i: box(layers[i], width, height) for i in picks}
+    if how in ("hdist", "vdist"):
+        axis = 0 if how == "hdist" else 1
+        lo, hi = (0, 2) if axis == 0 else (1, 3)
+        order = sorted(picks, key=lambda i: boxes[i][lo])
+        if len(order) < 3:
+            return tuple(layers)
+        space = boxes[order[-1]][hi] - boxes[order[0]][lo] - sum(boxes[i][hi] - boxes[i][lo] for i in order)
+        gap = space / (len(order) - 1)
+        at = boxes[order[0]][lo]
+        for i in order:
+            shift = at - boxes[i][lo]
+            d = (shift / width, 0) if axis == 0 else (0, shift / height)
+            layers[i] = moved(layers[i], *d)
+            at += boxes[i][hi] - boxes[i][lo] + gap
+        return tuple(layers)
+    if len(picks) > 1:
+        ref = (min(b[0] for b in boxes.values()), min(b[1] for b in boxes.values()),
+               max(b[2] for b in boxes.values()), max(b[3] for b in boxes.values()))
+    else:
+        ref = (0, 0, width, height)
+    for i, (x0, y0, x1, y1) in boxes.items():
+        dx = dy = 0.0
+        if how == "left":
+            dx = ref[0] - x0
+        elif how == "hcentre":
+            dx = (ref[0] + ref[2] - x0 - x1) / 2
+        elif how == "right":
+            dx = ref[2] - x1
+        elif how == "top":
+            dy = ref[1] - y0
+        elif how == "vmiddle":
+            dy = (ref[1] + ref[3] - y0 - y1) / 2
+        elif how == "bottom":
+            dy = ref[3] - y1
+        layers[i] = moved(layers[i], dx / width, dy / height)
+    return tuple(layers)
+
+
+def union_box(layers, picks, width, height):
+    boxes = [box(layers[i], width, height) for i in picks]
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
 def mapped(layers, point, scale=1.0):
     """Every point through `point(x, y)`; used when the picture is turned, flipped or cropped."""
     out = []
@@ -407,6 +455,22 @@ def _sticker(cr, layer, x0, y0, x1, y1):
     cr.move_to((x0 + x1 - w) / 2, (y0 + y1 - h) / 2)
     cr.set_source_rgb(0, 0, 0)
     PangoCairo.show_layout(cr, layout)
+
+
+def fill_source(layer, x, y, w, h):
+    """The paint for the inside of a shape: its fill colour, or a linear gradient with any number of stops
+    (each with its own opacity) running at `angle` degrees (0: left to right, 90: top to bottom)."""
+    gradient = layer.get("gradient")
+    if gradient and gradient.get("stops"):
+        a = math.radians(gradient.get("angle", 0))
+        cx, cy = x + w / 2, y + h / 2
+        reach = (abs(w * math.cos(a)) + abs(h * math.sin(a))) / 2
+        dx, dy = math.cos(a) * reach, math.sin(a) * reach
+        pattern = cairo.LinearGradient(cx - dx, cy - dy, cx + dx, cy + dy)
+        for pos, colour, alpha in sorted(gradient["stops"], key=lambda t: t[0]):
+            pattern.add_color_stop_rgba(max(0.0, min(1.0, pos)), *rgb(colour), alpha)
+        return pattern
+    return cairo.SolidPattern(*rgb(layer.get("fill_color") or layer.get("color", "#ff3b30")), 1)
 
 
 DASHES = ("solid", "dashed", "dotted", "dash-dot", "hearts", "stars")
@@ -542,10 +606,18 @@ def _paint_layer(cr, layer, width, height):
                 cr.scale(w / 2, h / 2)
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
-            if layer.get("fill") or layer.get("marker"):
+            if layer.get("marker"):
                 cr.fill()
             else:
-                stroke_styled(cr, layer, line)
+                fill = layer.get("fill")
+                if fill:                                            # solid or gradient, then the outline over it
+                    cr.set_source(fill_source(layer, x0, y0, w, h))
+                    cr.fill_preserve()
+                if layer.get("stroke", not fill):
+                    cr.set_source_rgb(r, g, b)
+                    stroke_styled(cr, layer, line)
+                else:
+                    cr.new_path()
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
         x0, y0, x1, y1, pad, layout = _frame(layer, width, height)

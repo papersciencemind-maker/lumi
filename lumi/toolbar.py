@@ -131,6 +131,18 @@ def glyph(name):
                 for x, length in ((6.0, 11.0), (11.0, 7.0)):
                     y0 = {"top": guide + 2, "bottom": guide - 2 - length, "vmiddle": guide - length / 2}[how]
                     markup_rounded(cr, x, y0, 3.4, length, vertical=True)
+        elif name in ("hdist", "vdist"):
+            cr.set_line_width(1.25)
+            if name == "hdist":
+                path((3, 3), (3, 17))
+                path((17, 3), (17, 17))
+                cr.stroke()
+                markup_rounded(cr, 8.3, 5.5, 3.4, 9)
+            else:
+                path((3, 3), (17, 3))
+                path((3, 17), (17, 17))
+                cr.stroke()
+                markup_rounded(cr, 5.5, 8.3, 9, 3.4)
         elif name == "snap":
             cr.set_dash([2.2, 2.2])
             path((10, 2.5), (10, 17.5))
@@ -214,7 +226,9 @@ class Toolbar(Gtk.Box):
                                         ("ly-right", "Put at the right edge", "right"),
                                         ("ly-top", "Put at the top", "top"),
                                         ("ly-vmiddle", "Centre vertically", "vmiddle"),
-                                        ("ly-bottom", "Put at the bottom", "bottom")), layer_align)
+                                        ("ly-bottom", "Put at the bottom", "bottom"),
+                                        ("hdist", "Spread evenly, left to right (3 or more)", "hdist"),
+                                        ("vdist", "Spread evenly, top to bottom (3 or more)", "vdist")), layer_align)
         self.show_context(False, False)
 
     def show_context(self, text, layer):

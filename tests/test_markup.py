@@ -184,3 +184,41 @@ class StyleTest(unittest.TestCase):
         self.assertTrue(any(k[0] == "v" and k[1] == 200 for k in g))
         dx, dy, g = markup.snap_move((10, 10, 60, 60), [], 400, 300, 100, 100, 6)       # nothing near: untouched
         self.assertEqual((dx, dy, g), (100, 100, []))
+
+
+class FillAndGroupTest(unittest.TestCase):
+    def test_gradient_with_transparent_end(self):
+        layer = {"kind": "rect", "pts": ((0, 0), (1, 1)), "color": "#ff0000", "width": 0.001, "fill": True,
+                 "stroke": False, "round": 0,
+                 "gradient": {"angle": 0, "stops": ((0.0, "#ff0000", 1.0), (1.0, "#0000ff", 0.0))}}
+        out = markup.compose(Image.new("RGB", (100, 20), "white"), (layer,), None)
+        left, right = out.getpixel((2, 10)), out.getpixel((97, 10))
+        self.assertGreater(left[0] - left[2], 200)                 # red on the left
+        self.assertGreater(right[0], 230)                          # fades out to the white behind it
+        self.assertGreater(right[2], 230)
+        vertical = markup.compose(Image.new("RGB", (100, 100), "white"), (dict(layer, gradient=dict(
+            layer["gradient"], angle=90)),), None)
+        self.assertGreater(vertical.getpixel((50, 2))[0] - vertical.getpixel((50, 2))[2], 200)
+
+    def test_outline_and_fill_colours_differ(self):
+        layer = {"kind": "rect", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#00ff00", "fill_color": "#ff0000",
+                 "width": 0.05, "fill": True, "stroke": True, "round": 0}
+        out = markup.compose(Image.new("RGB", (100, 100), "white"), (layer,), None)
+        self.assertEqual(out.getpixel((50, 50))[:3], (255, 0, 0))
+        self.assertEqual(out.getpixel((20, 50))[:3], (0, 255, 0))
+        old = dict(layer, stroke=None)
+        del old["stroke"]
+        self.assertEqual(markup.compose(Image.new("RGB", (100, 100), "white"), (old,), None).getpixel((20, 50))[:3],
+                         (255, 0, 0))                                  # older filled shapes stay fill-only
+
+    def test_aligning_several(self):
+        a = {"kind": "rect", "pts": ((0.1, 0.1), (0.2, 0.2)), "color": "#000000", "width": 0}
+        b = {"kind": "rect", "pts": ((0.5, 0.3), (0.7, 0.5)), "color": "#000000", "width": 0}
+        c = {"kind": "rect", "pts": ((0.9, 0.6), (0.95, 0.7)), "color": "#000000", "width": 0}
+        out = markup.aligned_layers((a, b, c), [0, 1, 2], "left", 200, 100)
+        self.assertEqual({round(l["pts"][0][0], 6) for l in out}, {0.1})
+        out = markup.aligned_layers((a, b, c), [0, 1, 2], "hdist", 200, 100)
+        boxes = [markup.box(l, 200, 100) for l in out]
+        self.assertAlmostEqual(boxes[1][0] - boxes[0][2], boxes[2][0] - boxes[1][2])
+        alone = markup.aligned_layers((a,), [0], "right", 200, 100)
+        self.assertAlmostEqual(markup.box(alone[0], 200, 100)[2], 200)
