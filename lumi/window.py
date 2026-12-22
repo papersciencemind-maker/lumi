@@ -153,6 +153,7 @@ class Window(Gtk.ApplicationWindow):
         stage.add_css_class("lumi-stage")
         stage.add_overlay(self.message)
         self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo)
+        self.toolbar.add_groups(self.set_text_align, self.align_layer)
         self.toolbar.set_visible(False)
         stage.set_hexpand(True)
 
@@ -384,7 +385,12 @@ class Window(Gtk.ApplicationWindow):
         panel.save_button.set_sensitive(changed)
         panel.reset_button.set_sensitive(bool(e["layers"] or e["backdrop"]) if self.show_mark else changed)
         if self.show_mark:
-            panel.marks.refresh(self.tool, e["layers"], self.view.selected, e["backdrop"], self.style)
+            v = self.view
+            size = markup.canvas(v.picture.width, v.picture.height, e["backdrop"])[:2] if v.picture else None
+            panel.marks.refresh(self.tool, e["layers"], v.selected, e["backdrop"], self.style, size)
+            chosen = e["layers"][v.selected] if v.selected is not None and v.selected < len(e["layers"]) else None
+            self.toolbar.show_context(self.tool == "text" or bool(chosen and chosen["kind"] == "text"),
+                                      chosen is not None)
             self.toolbar.buttons["undo"].set_sensitive(bool(self.undone.get(path)))
             self.toolbar.buttons["redo"].set_sensitive(bool(self.redone.get(path)))
         if self.show_info:
@@ -489,6 +495,8 @@ class Window(Gtk.ApplicationWindow):
         if layers and layers[-1]["kind"] == "sticker" and self.tool == "sticker":
             self.pick_tool("select")                    # ready to size it
             self.view.select(len(layers) - 1)
+        elif layers and layers[-1]["kind"] == "text" and not layers[-1]["text"]:
+            self._ask_text(view, 0.0, 0.0, len(layers) - 1)      # a frame was drawn: type into it
 
     def pick_tool(self, name):
         if not self._editable():
@@ -508,7 +516,7 @@ class Window(Gtk.ApplicationWindow):
         if i is None or not self._editable():
             return
         layer = self.view.layers[i]
-        name = {"text_size": "size", "number_size": "size", "sticker_size": "size"}.get(key, key)
+        name = {"text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}.get(key, key)
         if name == "width" and layer["kind"] == "highlight":
             value *= 4
         if name not in layer and name != "opacity" and not (layer["kind"] == "text" and name in TEXT_STYLE) and \
@@ -552,6 +560,44 @@ class Window(Gtk.ApplicationWindow):
         self.last_backdrop = view.backdrop
         self._show_markup()
         self._sync()
+
+    def set_text_align(self, how):
+        self.set_style("align", how)
+
+    def align_layer(self, how):
+        i = self._selection()
+        if i is None or not self.view.picture:
+            return
+        layers = list(self.view.layers)
+        layers[i] = markup.aligned_layer(layers[i], how, self.view.picture.width, self.view.picture.height)
+        self._put_layers(layers)
+
+    def nudge(self, dx, dy, picture):
+        """Arrow keys while marking up: move the picture inside the background, or the chosen layer (pixels)."""
+        view = self.view
+        if not view.picture:
+            return False
+        W, H = view.picture.width, view.picture.height
+        if picture:
+            b = self.edits.get(self.current(), edit.NEUTRAL)["backdrop"]
+            if not b:
+                return False
+            step = 0.004
+            mx = max(-b["l"], min(b["r"], dx * step))
+            my = max(-b["t"], min(b["b"], dy * step))
+            self.set_backdrop({"l": b["l"] + mx, "r": b["r"] - mx, "t": b["t"] + my, "b": b["b"] - my})
+            return True
+        i = self._selection()
+        if i is None:
+            return False
+        layers = list(view.layers)
+        layers[i] = markup.moved(layers[i], dx / W, dy / H)
+        self._put_layers(layers, "nudge")
+        return True
+
+    def choose_background(self):
+        from .chooser import BackgroundChooser
+        BackgroundChooser(self, lambda p: self.set_backdrop({"bg": "image", "image": p})).present()
 
     def layer_select(self, i):
         self.pick_tool("select")
@@ -598,16 +644,6 @@ class Window(Gtk.ApplicationWindow):
     def _ask_text(self, _view, fx, fy, index):
         """Type text right on the picture: the layer is made first and follows every key."""
         path = self.current()
-        layers = list(self.view.layers)
-        if index < 0:
-            st = self.style
-            layers.append({"kind": "text", "pts": ((fx, fy),), "text": "", "color": st.get("color", markup.PALETTE[0]),
-                           "size": st.get("text_size", 0.05), "font": st.get("font", "Sans"),
-                           "bold": st.get("bold", True), "italic": st.get("italic", False),
-                           "align": st.get("align", 1), "shadow": st.get("shadow", True),
-                           "outline": st.get("outline", False), "fill": st.get("fill", False)})
-            index = len(layers) - 1
-            self._put_layers(layers, "text", True)
         self.view.selected = index
         self.view.editing = True
         self.view._redraw()
@@ -1206,6 +1242,13 @@ class Window(Gtk.ApplicationWindow):
             if state & Gdk.ModifierType.CONTROL_MASK and name in ("z", "Z", "y"):
                 self.redo() if name == "y" or state & Gdk.ModifierType.SHIFT_MASK else self.undo()
                 return True
+            arrows = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1)}
+            if name in arrows:
+                ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+                dx, dy = arrows[name]
+                big = 10 if state & Gdk.ModifierType.SHIFT_MASK else 1
+                if self.nudge(dx * big, dy * big, ctrl):
+                    return True
             if name in ("Delete", "KP_Delete", "BackSpace"):   # never the file while drawing
                 if self._selection() is not None:
                     self.layer_delete(self._selection())

@@ -2,6 +2,8 @@
 import math
 
 import cairo
+import numpy as np
+from PIL import Image
 
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
@@ -45,6 +47,7 @@ class ImageView(Gtk.Widget):
         self.tool = None                       # None: not marking up
         self.style = {}                        # colour, sizes... for what is drawn next
         self.selected = None
+        self._pixels = (None, None, {})        # the picture's pixels, for mosaic
         self.editing = False                   # a text layer is being typed: show its frame
         self._mode = None                      # what the current drag does while marking up
         self._frame_texture = (None, None)
@@ -181,7 +184,7 @@ class ImageView(Gtk.Widget):
     def _fit_zoom(self):
         w, h = self._size()
         u = self._unit()
-        room = 2 * CROP_ROOM if self.crop or (self.tool == "background" and self.backdrop) else 0
+        room = 2 * CROP_ROOM if self.crop or (self.tool and self.backdrop) else 0
         return fit_zoom(w, h, (self.get_width() - room) / u, (self.get_height() - room) / u)
 
     def _clamp(self):
@@ -315,7 +318,7 @@ class ImageView(Gtk.Widget):
             snapshot.pop()
         else:
             picture()
-        if frame and self.tool == "background":
+        if frame and self.tool in ("background", "select"):
             self._snapshot_grips(snapshot, frame, s)
         if not self.crop and not self.hide_markup and (self.layers or self.selected is not None):
             self._snapshot_layers(snapshot, picture, s, left + sw * s / 2, top + sh * s / 2)
@@ -389,13 +392,19 @@ class ImageView(Gtk.Widget):
         for layer in self.layers:
             if layer.get("hidden"):
                 continue
-            if layer["kind"] != "blur":
+            if layer["kind"] not in ("blur", "mosaic"):
                 waiting.append(layer)
                 continue
             if waiting:
                 paint(waiting)
                 waiting = []
             (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
+            if layer["kind"] == "mosaic":
+                found = self._mosaic(layer, x, y, bw, bh, radius)
+                if found:
+                    snapshot.append_scaled_texture(found, Gsk.ScalingFilter.NEAREST, Graphene.Rect().init(
+                        -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
+                continue
             if bw * s >= 1 and bh * s >= 1:
                 snapshot.push_clip(Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
                 snapshot.push_blur(2 * radius * s)       # GSK's radius is twice the Gaussian's
@@ -407,6 +416,30 @@ class ImageView(Gtk.Widget):
             chosen = self.layers[self.selected]
         if waiting or chosen:
             paint(waiting, chosen)
+
+    def _mosaic(self, layer, x, y, bw, bh, cell):
+        """Blocks of the picture under a mosaic layer, as a small texture drawn with hard edges."""
+        if bw < 1 or bh < 1 or not self.texture:
+            return None
+        if self._pixels[0] is not self.texture:
+            data = Gdk.TextureDownloader.new(self.texture)
+            data.set_format(Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED)
+            raw, stride = data.download_bytes()
+            a = np.frombuffer(raw.get_data(), np.uint8).reshape(self.texture.get_height(), stride // 4, 4)
+            self._pixels = (self.texture, a[:, :self.texture.get_width(), :3], {})
+        _t, pixels, cache = self._pixels
+        k = self.texture.get_width() / self.picture.width
+        key = (layer["pts"], layer["strength"])
+        if key not in cache:
+            x0, y0 = int(x * k), int(y * k)
+            x1, y1 = max(x0 + 1, int((x + bw) * k)), max(y0 + 1, int((y + bh) * k))
+            piece = Image.fromarray(np.ascontiguousarray(pixels[y0:y1, x0:x1]))
+            blocks = max(2.0, cell * k)
+            small = piece.resize((max(1, round((x1 - x0) / blocks)), max(1, round((y1 - y0) / blocks))), Image.BOX)
+            cache.clear()
+            cache[key] = Gdk.MemoryTexture.new(small.width, small.height, Gdk.MemoryFormat.R8G8B8,
+                                               GLib.Bytes.new(small.tobytes()), small.width * 3)
+        return cache[key]
 
     def _paint_selection(self, cr, layer, s):
         width, height = self.picture.width, self.picture.height
@@ -447,7 +480,7 @@ class ImageView(Gtk.Widget):
         self._mode = None
         if tool != "select":
             self.selected = None
-        if self.picture and not self.crop and self.backdrop:     # background: room around it to grab the edges
+        if self.picture and not self.crop and self.backdrop and self.fit:     # room around it to grab the edges
             self._stop_zoom()
             self.ox = self.oy = 0.0
             self.fit = True
@@ -470,13 +503,21 @@ class ImageView(Gtk.Widget):
     def _new_layer(self, kind, fx, fy):
         st = self.style
         layer = {"kind": kind, "pts": ((fx, fy),), "color": st.get("color", markup.PALETTE[0])}
+        if st.get("opacity", 1.0) < 1.0 and kind != "blur":
+            layer["opacity"] = st["opacity"]
         if kind in markup.STROKES + markup.ENDS + markup.BOXES:
             layer["pts"] = ((fx, fy), (fx, fy)) if kind not in markup.STROKES else ((fx, fy),)
             layer["width"] = st.get("width", 0.006) * (4 if kind == "highlight" else 1)
             layer["fill"] = st.get("fill", False)
-            if kind == "blur":
-                layer["strength"] = st.get("strength", 0.012)
+            if kind == "rect":
+                layer["round"] = st.get("round", 0.08)
+            elif kind in ("blur", "mosaic"):
+                layer["strength"] = st.get("strength", 0.012) if kind == "blur" else st.get("cell", 0.02)
                 layer["width"] = 0
+            elif kind == "text":
+                layer.update(text="", size=st.get("text_size", 0.035), font=st.get("font", "Sans"),
+                             bold=st.get("bold", True), italic=st.get("italic", False), align=st.get("align", 1),
+                             shadow=st.get("shadow", True), outline=st.get("outline", False), width=0)
         elif kind == "number":
             layer["size"] = st.get("number_size", 0.05)
             layer["number"] = 1 + max([l.get("number", 0) for l in self.layers if l["kind"] == "number"], default=0)
@@ -485,7 +526,32 @@ class ImageView(Gtk.Widget):
             layer.update(st.get("sticker") or {"emoji": markup.STICKERS[0]})
         return layer
 
-    def _mark_begin(self, x, y):
+    def _backdrop_grab(self, x, y):
+        """What the pointer is on, if a background is shown: "edge" (with self._sides), "slide" or None."""
+        if not self.backdrop:
+            return None
+        cx, cy, cw, ch = self._canvas_box()
+        px, py, pw, ph = self._picture_box()
+        grab = 10
+        sides = ""
+        if abs(y - cy) < grab and cx - grab < x < cx + cw + grab:
+            sides += "t"
+        elif abs(y - cy - ch) < grab and cx - grab < x < cx + cw + grab:
+            sides += "b"
+        if abs(x - cx) < grab and cy - grab < y < cy + ch + grab:
+            sides += "l"
+        elif abs(x - cx - cw) < grab and cy - grab < y < cy + ch + grab:
+            sides += "r"
+        self._pan0 = (self.ox, self.oy)
+        self._start = dict(self.backdrop), (px, py, pw, ph)
+        if sides:
+            self._sides = sides
+            return "edge"
+        if px <= x <= px + pw and py <= y <= py + ph:
+            return "slide"
+        return None
+
+    def _mark_begin(self, x, y, ctrl=False):
         self._mode = None
         self._before = self.layers
         self._at = (x, y)
@@ -494,7 +560,7 @@ class ImageView(Gtk.Widget):
         width, height = self.picture.width, self.picture.height
         px, py = self._to_picture(x, y)
         near = 9 / max(1e-6, self.zoom * self._unit())
-        tool = self.tool
+        tool = "select" if ctrl else self.tool            # Ctrl: the pointer tool, whatever is chosen
         if tool == "select":
             if self.selected is not None and self.selected < len(self.layers):
                 for name, (hx, hy) in markup.handles(self.layers[self.selected], width, height).items():
@@ -503,39 +569,19 @@ class ImageView(Gtk.Widget):
                         return
             index = markup.hit(self.layers, px, py, width, height, near)
             self.select(index)
-            if index is None:
-                self._mode, self._pan0 = "pan", (self.ox, self.oy)
-            else:
+            if index is not None:
                 self._mode, self._from = "move", self.layers[index]
-        elif tool == "background" and self.backdrop:
-            cx, cy, cw, ch = self._canvas_box()
-            px, py, pw, ph = self._picture_box()
-            grab = 10
-            sides = ""
-            if abs(y - cy) < grab and cx - grab < x < cx + cw + grab:
-                sides += "t"
-            elif abs(y - cy - ch) < grab and cx - grab < x < cx + cw + grab:
-                sides += "b"
-            if abs(x - cx) < grab and cy - grab < y < cy + ch + grab:
-                sides += "l"
-            elif abs(x - cx - cw) < grab and cy - grab < y < cy + ch + grab:
-                sides += "r"
+            else:
+                self._mode = self._backdrop_grab(x, y) or "pan"
+                self._pan0 = (self.ox, self.oy)
+        elif tool == "background":
+            self._mode = self._backdrop_grab(x, y) or "pan"
             self._pan0 = (self.ox, self.oy)
-            self._start = dict(self.backdrop), (px, py, pw, ph)
-            if sides:
-                self._mode, self._sides = "edge", sides
-            elif px <= x <= px + pw and py <= y <= py + ph:
-                self._mode = "slide"
-            else:
-                self._mode = "pan"
-        elif tool == "background" or tool is None:
+        elif tool is None:
             self._mode, self._pan0 = "pan", (self.ox, self.oy)
-        elif tool == "text":
-            index = markup.hit(self.layers, px, py, width, height, near)
-            if index is not None and self.layers[index]["kind"] == "text":
-                self.emit("text-wanted", *self.layers[index]["pts"][0], index)
-            else:
-                self.emit("text-wanted", px / width, py / height, -1)
+        elif tool == "text" and (hit := markup.hit(self.layers, px, py, width, height, near)) is not None \
+                and self.layers[hit]["kind"] == "text":
+            self.emit("text-wanted", 0.0, 0.0, hit)
         else:
             layer = self._new_layer(tool, px / width, py / height)
             self.layers = self.layers + (layer,)
@@ -611,11 +657,19 @@ class ImageView(Gtk.Widget):
             return
         if mode == "draw":
             layer = self.layers[-1]
-            x0, y0, x1, y1 = markup.box(dict(layer, width=0), self.picture.width, self.picture.height)
-            if max(x1 - x0, y1 - y0) * self.zoom * self._unit() < 4:      # a click, not a shape
-                self.layers = self._before
-                self._redraw()
-                return
+            W, H = self.picture.width, self.picture.height
+            (ax, ay), (bx, by) = layer["pts"] if len(layer["pts"]) > 1 else (layer["pts"][0],) * 2
+            if layer["kind"] == "text":
+                if max(abs(bx - ax) * W, abs(by - ay) * H) * self.zoom * self._unit() < 6:    # a click: a usual frame
+                    side = max(W, H)
+                    self.layers = self.layers[:-1] + (dict(layer, pts=((ax, ay), (ax + 0.3 * side / W, ay +
+                                                                                   layer["size"] * 2.6 * side / H))),)
+            else:
+                x0, y0, x1, y1 = markup.box(dict(layer, width=0), W, H)
+                if max(x1 - x0, y1 - y0) * self.zoom * self._unit() < 4:      # a click, not a shape
+                    self.layers = self._before
+                    self._redraw()
+                    return
         if self.layers != self._before:
             self.emit("drawn")
             if mode == "place" and self.layers[-1]["kind"] == "sticker":
@@ -712,12 +766,12 @@ class ImageView(Gtk.Widget):
         self.zoom_by(1.2 ** -step, self._from_middle(*self.pointer))
         return True
 
-    def _drag_begin(self, _g, x, y):
+    def _drag_begin(self, g, x, y):
         if self.crop:
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return
         if self.tool:
-            self._mark_begin(x, y)
+            self._mark_begin(x, y, bool(g.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK))
             return
         self._drag0 = (self.ox, self.oy)
         if self.can_pan():

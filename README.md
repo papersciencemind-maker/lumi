@@ -24,11 +24,17 @@ Tick **Advanced editing** for the histogram, the tone curve (all, red, green, bl
 
 ## Mark up
 
-Press M (or the marker button). Tools on the left: select and move, draw, highlight, line, arrow,
-rectangle, circle, numbered marker, text, blur, sticker, background. Everything drawn is a layer:
-move, resize, recolour, hide, reorder or delete it later; Ctrl+Z / Ctrl+Shift+Z undo and redo.
-The original file is never changed: **Save copy** writes the picture with its drawings.
+Press M (or the marker button). The toolbar is at the top: pointer, draw, highlight, line, arrow, rectangle,
+circle, numbered marker, text (drag a frame), blur, mosaic, sticker, background, undo / redo. Text and layers get
+align buttons next to them. Everything drawn is a layer: move it, drag its handles to resize, recolour, change its
+opacity, hide, reorder or delete it. **Hold Ctrl with any tool** to grab layers (or the picture, when there is a
+background) without switching to the pointer. Ctrl+Z / Ctrl+Shift+Z undo and redo; arrow keys nudge the chosen
+layer, Ctrl + arrows nudge the picture inside its background.
 
-Backgrounds are the same set as GlassDeck's screenshot editor, plus pictures in
-`Pictures/GlassDeck Backgrounds`. Put your own stickers in `Pictures/Lumi Stickers`.
-Layers last while Lumi is open, until you save a copy.
+**Background** (same set as GlassDeck's snip editor, plus your own pictures and folders): colours, plain, any colour,
+transparent; size and shape of the background, margins, picture position, rounded corners, shadow, title and
+caption. Drag the edges of the background on the image, or drag the picture inside it. The panel can be folded
+without turning the background off.
+
+The original file is never changed: **Save copy** writes the picture with its drawings. Put your own stickers in
+`Pictures/Lumi Stickers`. Layers last while Lumi is open, until you save a copy.

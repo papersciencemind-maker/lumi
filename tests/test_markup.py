@@ -42,7 +42,7 @@ class MarkupTest(unittest.TestCase):
     def test_every_kind_can_be_painted_and_found(self):
         layers = [{"kind": k, "pts": ((0.2, 0.3), (0.6, 0.7)), "color": "#0a84ff", "width": 0.02}
                   for k in ("pen", "highlight", "line", "arrow", "rect", "ellipse")]
-        layers += [{"kind": "text", "pts": ((0.2, 0.3),), "color": "#ffffff", "size": 0.1, "text": "Chào", "fill": f}
+        layers += [{"kind": "text", "pts": ((0.2, 0.3), (0.7, 0.6)), "color": "#ffffff", "size": 0.1, "text": "Chào", "fill": f}
                    for f in (False, True)]
         layers += [{"kind": "number", "pts": ((0.5, 0.5),), "color": "#ffcc00", "size": 0.1, "number": 3},
                    {"kind": "sticker", "pts": ((0.5, 0.5),), "size": 0.2, "emoji": "⭐"}]
@@ -98,7 +98,7 @@ class BackdropTest(unittest.TestCase):
         self.assertEqual(markup.turned(a, 1)["t"], 0.0)
 
     def test_text_styles_and_lines(self):
-        base = {"kind": "text", "pts": ((0.5, 0.5),), "text": "Ab\nlonger line", "color": "#ffffff", "size": 0.1}
+        base = {"kind": "text", "pts": ((0.1, 0.3), (0.9, 0.8)), "text": "Ab\nlonger line", "color": "#ffffff", "size": 0.1}
         looks = set()
         for extra in ({}, {"outline": True}, {"shadow": False}, {"align": 0}, {"align": 2}, {"italic": True},
                       {"font": "Serif"}, {"fill": True}):
@@ -116,3 +116,34 @@ class BackdropTest(unittest.TestCase):
         self.assertNotEqual(rounded, (255, 0, 0))
         back = dict(markup.NEW_BACKDROP, bg="none", shadow=0)
         self.assertEqual(markup.compose(im, (), back).getpixel((1, 1))[3], 0)
+
+
+class MoreTest(unittest.TestCase):
+    def test_mosaic_makes_blocks(self):
+        a = np.random.RandomState(1).randint(0, 255, (100, 100, 3), np.uint8)
+        out = np.asarray(markup.compose(Image.fromarray(a), ({"kind": "mosaic", "pts": ((0, 0), (0.5, 1)),
+                                                               "strength": 0.1},), None))[..., :3]
+        self.assertEqual(len(np.unique(out[0:10, 0:10].reshape(-1, 3), axis=0)), 1)
+        self.assertTrue((out[:, 60:] == a[:, 60:]).all())
+
+    def test_frame_handles_and_alignment(self):
+        layer = {"kind": "text", "pts": ((0.2, 0.2), (0.6, 0.5)), "text": "hello", "size": 0.05, "color": "#000000"}
+        self.assertEqual(len(markup.handles(layer, 200, 100)), 8)
+        wide = markup.reshaped(layer, "r", 180, 30, 200, 100)
+        self.assertAlmostEqual(wide["pts"][1][0], 0.9)
+        flipped = markup.reshaped(layer, "l", 190, 30, 200, 100)
+        self.assertLess(flipped["pts"][0][0], flipped["pts"][1][0])
+        right = markup.aligned_layer(layer, "right", 200, 100)
+        self.assertAlmostEqual(markup.box(right, 200, 100)[2], 200)
+        mid = markup.aligned_layer(layer, "vmiddle", 200, 100)
+        x0, y0, x1, y1 = markup.box(mid, 200, 100)
+        self.assertAlmostEqual((y0 + y1) / 2, 50)
+
+    def test_title_and_caption_make_room(self):
+        b = markup.restyle(markup.NEW_BACKDROP, 200, 100, {"title": "Hi", "caption": "there"})
+        plain = markup.canvas(200, 100, markup.NEW_BACKDROP)
+        w, h, x, y = markup.canvas(200, 100, b)
+        self.assertGreater(h, plain[1])
+        self.assertGreater(y, plain[3])
+        out = markup.compose(Image.new("RGB", (200, 100), "white"), (), dict(b, bg="black"))
+        self.assertEqual(out.size, (w, h))

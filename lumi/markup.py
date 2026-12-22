@@ -15,12 +15,12 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import GLib, Pango, PangoCairo
 
-BOXES = ("rect", "ellipse", "blur")                  # two opposite corners
+BOXES = ("rect", "ellipse", "blur", "mosaic", "text")                  # two opposite corners
 STROKES = ("pen", "highlight")                        # many points
 ENDS = ("line", "arrow")                              # two ends
-ANCHORED = ("text", "sticker", "number")              # one point and a size
+ANCHORED = ("sticker", "number")              # one point and a size
 NAMES = {"pen": "Drawing", "highlight": "Highlight", "line": "Line", "arrow": "Arrow", "rect": "Rectangle",
-         "ellipse": "Ellipse", "blur": "Blur", "text": "Text", "sticker": "Sticker", "number": "Number"}
+         "ellipse": "Ellipse", "blur": "Blur", "mosaic": "Mosaic", "text": "Text", "sticker": "Sticker", "number": "Number"}
 PALETTE = ("#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#0a84ff", "#5e5ce6", "#bf5af2", "#ff2d55",
            "#ffffff", "#aeaeb2", "#000000")
 STICKERS = ("😀 😂 😍 😎 🤔 😮 😢 😡 👍 👎 👏 🙏 👀 💪 ✌️ 👉 ❤️ 🔥 ⭐ ✨ 🎉 💯 ✅ ❌ ⚠️ ❓ ❗ 💡 📌 📍 🔍 🔒 "
@@ -52,7 +52,10 @@ def restyle(b, width, height, changes):
     out = dict(b)
     long_side = max(width, height)
     for key, value in changes.items():
-        if key == "margin":
+        if key == "reset":
+            out = dict(NEW_BACKDROP, bg=out["bg"], color=out["color"], image=out["image"],
+                       title=out.get("title", ""), caption=out.get("caption", ""))
+        elif key == "margin":
             out.update(l=value, r=value, t=value, b=value)
         elif key == "ratio":
             ratio = dict(RATIOS).get(value)
@@ -154,7 +157,7 @@ def picture(path, limit=2400):
 
 
 # ---- geometry of layers
-def _text_layout(cr, text, size, family="Sans", bold=True, italic=False, align=1):
+def _text_layout(cr, text, size, family="Sans", bold=True, italic=False, align=1, width=None):
     layout = PangoCairo.create_layout(cr)
     font = Pango.FontDescription(family or "Sans")
     font.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
@@ -162,35 +165,46 @@ def _text_layout(cr, text, size, family="Sans", bold=True, italic=False, align=1
     font.set_absolute_size(max(4.0, size) * Pango.SCALE)
     layout.set_font_description(font)
     layout.set_text(text, -1)
-    if "\n" in text:                              # lines line up inside the block that is as wide as the longest
-        layout.set_width(layout.get_size()[0])
+    if width:                                      # wrapped inside a frame
+        layout.set_width(int(width * Pango.SCALE))
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         layout.set_alignment((Pango.Alignment.LEFT, Pango.Alignment.CENTER, Pango.Alignment.RIGHT)[align])
     return layout
 
 
-def _text(cr, layer, size):
-    return _text_layout(cr, layer["text"] or "Text", size, layer.get("font", "Sans"), layer.get("bold", True),
-                        layer.get("italic", False), layer.get("align", 1))
-
-
-def _measure(layer, size):
+def _frame(layer, width, height):
+    """The frame of a text layer as (x0, y0, x1, y1, padding, layout), all in picture pixels."""
+    long_side = max(width, height)
+    (ax, ay), (bx, by) = layer["pts"]
+    x0, x1 = sorted((ax * width, bx * width))
+    y0, y1 = sorted((ay * height, by * height))
+    size = layer["size"] * long_side
+    pad = size * 0.25
     cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
-    return _text(cr, layer, size).get_pixel_size()
+    layout = _text_layout(cr, layer["text"] or "Text", size, layer.get("font", "Sans"), layer.get("bold", True),
+                          layer.get("italic", False), layer.get("align", 1), max(size, x1 - x0 - 2 * pad))
+    y1 = max(y1, y0 + layout.get_pixel_size()[1] + 2 * pad)
+    return x0, y0, x1, y1, pad, layout
+
+
+def _extras(backdrop, long_side):
+    """Extra room above and below for the title and the caption."""
+    if not backdrop:
+        return 0.0, 0.0
+    return ((0.03 * long_side * 2.4 if backdrop.get("title") else 0.0),
+            (0.02 * long_side * 2.6 if backdrop.get("caption") else 0.0))
 
 
 def box(layer, width, height):
     """(x0, y0, x1, y1) in picture pixels."""
     long_side = max(width, height)
-    pts = [(x * width, y * height) for x, y in layer["pts"]]
     kind = layer["kind"]
+    if kind == "text":
+        return _frame(layer, width, height)[:4]
+    pts = [(x * width, y * height) for x, y in layer["pts"]]
     if kind in ANCHORED:
         x, y = pts[0]
-        size = layer["size"] * long_side
-        if kind == "text":
-            w, h = _measure(layer, size)
-            pad = size * 0.3 if layer.get("fill") else 0
-            return x - w / 2 - pad, y - (h + pad) / 2, x + w / 2 + pad, y + (h + pad) / 2
-        half = size / 2
+        half = layer["size"] * long_side / 2
         if kind == "sticker" and layer.get("image") and picture(layer["image"]):
             _s, iw, ih = picture(layer["image"])
             return x - half, y - half * ih / iw, x + half, y + half * ih / iw
@@ -227,9 +241,14 @@ def hit(layers, x, y, width, height, near):
 
 def handles(layer, width, height):
     """Where a selected layer can be grabbed to reshape it: {name: (x, y)} in picture pixels."""
-    if layer["kind"] in ENDS:
+    kind = layer["kind"]
+    if kind in ENDS:
         return {i: (px * width, py * height) for i, (px, py) in enumerate(layer["pts"])}
     x0, y0, x1, y1 = box(layer, width, height)
+    if kind in BOXES:
+        xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+        return {"tl": (x0, y0), "t": (xm, y0), "tr": (x1, y0), "l": (x0, ym), "r": (x1, ym),
+                "bl": (x0, y1), "b": (xm, y1), "br": (x1, y1)}
     return {"corner": (x1, y1)}
 
 
@@ -248,7 +267,16 @@ def reshaped(layer, handle, x, y, width, height):
     x0, y0, x1, y1 = box(layer, width, height)
     if kind in BOXES:
         (ax, ay), (bx, by) = layer["pts"]
-        return dict(layer, pts=((min(ax, bx), min(ay, by)), (fx, fy)))
+        left, right, top, bottom = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+        if "l" in handle:
+            left = fx
+        if "r" in handle:
+            right = fx
+        if "t" in handle:
+            top = fy
+        if "b" in handle:
+            bottom = fy
+        return dict(layer, pts=((min(left, right), min(top, bottom)), (max(left, right), max(top, bottom))))
     if kind in ANCHORED:
         cx, cy = layer["pts"][0][0] * width, layer["pts"][0][1] * height
         old = max(1.0, math.hypot(x1 - cx, y1 - cy))
@@ -256,6 +284,25 @@ def reshaped(layer, handle, x, y, width, height):
     k = max(0.05, math.hypot(x - x0, y - y0) / max(1.0, math.hypot(x1 - x0, y1 - y0)))     # a drawing: scale it
     return dict(layer, pts=tuple(((x0 + (px * width - x0) * k) / width, (y0 + (py * height - y0) * k) / height)
                                  for px, py in layer["pts"]))
+
+
+def aligned_layer(layer, how, width, height):
+    """Slide a layer to the left / centre / right / top / middle / bottom of the picture."""
+    x0, y0, x1, y1 = box(layer, width, height)
+    dx = dy = 0.0
+    if how == "left":
+        dx = -x0
+    elif how == "hcentre":
+        dx = (width - x0 - x1) / 2
+    elif how == "right":
+        dx = width - x1
+    elif how == "top":
+        dy = -y0
+    elif how == "vmiddle":
+        dy = (height - y0 - y1) / 2
+    elif how == "bottom":
+        dy = height - y1
+    return moved(layer, dx / width, dy / height)
 
 
 def mapped(layers, point, scale=1.0):
@@ -363,12 +410,10 @@ def _paint_layer(cr, layer, width, height):
             cr.fill() if layer.get("fill") else cr.stroke()
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
-        layout = _text(cr, layer, size)
-        w, h = layout.get_pixel_size()
-        x, y = pts[0][0] - w / 2, pts[0][1] - h / 2
+        x0, y0, x1, y1, pad, layout = _frame(layer, width, height)
+        x, y = x0 + pad, y0 + pad
         ink = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
         if layer.get("fill"):
-            x0, y0, x1, y1 = box(layer, width, height)
             rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
             cr.fill()
             cr.set_source_rgb(*ink)
@@ -376,7 +421,7 @@ def _paint_layer(cr, layer, width, height):
             PangoCairo.show_layout(cr, layout)
         else:
             if layer.get("shadow", True):                     # a soft shadow: a few faint copies spread around
-                for i, (dx, dy) in enumerate(((0, 1), (0.6, 1.4), (-0.6, 1.4), (0, 2), (0, 0.4))):
+                for dx, dy in ((0, 1), (0.6, 1.4), (-0.6, 1.4), (0, 2), (0, 0.4)):
                     cr.move_to(x + dx * size * 0.035, y + dy * size * 0.035)
                     cr.set_source_rgba(0, 0, 0, 0.22)
                     PangoCairo.show_layout(cr, layout)
@@ -418,8 +463,10 @@ def canvas(width, height, backdrop):
     if not backdrop:
         return width, height, 0, 0
     long_side = max(width, height)
-    x, y = backdrop["l"] * long_side, backdrop["t"] * long_side
-    return round(width + x + backdrop["r"] * long_side), round(height + y + backdrop["b"] * long_side), round(x), round(y)
+    above, below = _extras(backdrop, long_side)
+    x, y = backdrop["l"] * long_side, backdrop["t"] * long_side + above
+    return (round(width + x + backdrop["r"] * long_side), round(height + y + backdrop["b"] * long_side + below),
+            round(x), round(y))
 
 
 def paint_background(cr, w, h, backdrop, corner=0):
@@ -483,6 +530,26 @@ def paint_frame(cr, width, height, backdrop):
     cr.restore()
     paint_shadow(cr, 0, 0, width, height, backdrop["radius"] * long_side, backdrop["shadow"],
                  backdrop.get("shadow_size", 0.015) * long_side)
+    above, below = _extras(backdrop, long_side)
+    w, h, x, y = canvas(width, height, backdrop)
+    centre = w / 2 - x                                        # the middle of the result, in picture coordinates
+    bg = backdrop["bg"]
+    if bg == "image":
+        base = "#202020"
+    elif bg == "none":
+        base = "#ffffff"
+    else:
+        base = dict((a[0], a[1]) for a in ABSTRACT).get(bg) or dict(PLAIN).get(bg) or backdrop.get("color", "#5e5ce6")
+    dark = is_light(base)
+    ink = (0.1, 0.1, 0.12) if dark else (1, 1, 1)
+    for text, size, middle, bold in ((backdrop.get("title"), 0.03, -above / 2, True),
+                                     (backdrop.get("caption"), 0.02, height + below / 2, False)):
+        if text:
+            layout = _text_layout(cr, text, size * long_side, "Sans", bold, False, 1)
+            tw, th = layout.get_pixel_size()
+            cr.move_to(centre - tw / 2, middle - th / 2)
+            cr.set_source_rgba(*ink, 0.92 if bold else 0.75)
+            PangoCairo.show_layout(cr, layout)
 
 
 def compose(im, layers, backdrop):
@@ -504,11 +571,23 @@ def compose(im, layers, backdrop):
     for layer in layers:
         if layer.get("hidden"):
             continue
-        if layer["kind"] != "blur":
+        if layer["kind"] not in ("blur", "mosaic"):
             paint_layer(cr, layer, width, height)
             continue
         (bx, by, bw, bh), radius = blur_area(layer, width, height)
         if bw < 1 or bh < 1:
+            continue
+        if layer["kind"] == "mosaic":
+            cell = max(2, round(radius))
+            piece = im.crop((int(bx), int(by), int(bx + bw) + 1, int(by + bh) + 1))
+            small = piece.resize((max(1, piece.width // cell), max(1, piece.height // cell)), Image.BOX)
+            cr.save()
+            cr.rectangle(bx, by, bw, bh)
+            cr.clip()
+            cr.translate(int(bx), int(by))
+            cr.set_source_surface(surface(small.resize(piece.size, Image.NEAREST)), 0, 0)
+            cr.paint()
+            cr.restore()
             continue
         pad = int(radius * 2) + 1
         left, top = max(0, int(bx) - pad), max(0, int(by) - pad)
@@ -523,26 +602,14 @@ def compose(im, layers, backdrop):
     return image(out)
 
 
-def backdrop_folders():
-    """Picture folders shared with GlassDeck, then the system's wallpapers."""
-    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
-    found = [os.path.join(pictures, "GlassDeck Backgrounds")]
+def backdrop_folders_glassdeck():
+    """The folder list GlassDeck's snip editor keeps, if it has one."""
     try:
         import json
         with open(os.path.join(GLib.get_user_config_dir(), "glassdeck", "config.json")) as f:
-            found += [p for p in json.load(f).get("snip_bg_folders", []) if isinstance(p, str)]
+            return [p for p in json.load(f).get("snip_bg_folders", []) if isinstance(p, str) and os.path.isdir(p)]
     except (OSError, ValueError, AttributeError):
-        pass
-    return [p for i, p in enumerate(found) if os.path.isdir(p) and p not in found[:i]]
-
-
-def backdrop_images(limit=8):
-    out = []
-    for folder in backdrop_folders():
-        for name in sorted(os.listdir(folder)):
-            if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                out.append(os.path.join(folder, name))
-    return out[:limit]
+        return []
 
 
 def sticker_files(limit=40):

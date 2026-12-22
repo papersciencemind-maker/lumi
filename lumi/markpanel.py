@@ -6,21 +6,33 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 from . import markup
 from .panel_parts import section
 
-SIZES = {"text": ("text_size", 0.05, 0.0025), "number": ("number_size", 0.05, 0.0025),
+SIZES = {"text": ("text_size", 0.035, 0.0025), "number": ("number_size", 0.05, 0.0025),
          "sticker": ("sticker_size", 0.14, 0.0025)}      # style key, default, value of one slider step
 COLOURED = markup.STROKES + markup.ENDS + ("rect", "ellipse", "text", "number")
 
 
-def _slider(label, changed, low=1, high=100):
+def _slider(label, changed, low=1, high=100, shown=None):
+    """A named slider that also shows its number (so settings can be matched by eye)."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-    name = Gtk.Label(label=label, xalign=0)
+    head = Gtk.Box()
+    name = Gtk.Label(label=label, xalign=0, hexpand=True)
+    value = Gtk.Label(xalign=1)
+    value.add_css_class("lumi-value")
+    value.add_css_class("dim-label")
+    head.append(name)
+    head.append(value)
     scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, 1)
     scale.set_draw_value(False)
     scale.add_css_class("lumi-scale")
-    scale.connect("value-changed", lambda s: changed(s.get_value()))
-    box.append(name)
+
+    def moved(s):
+        value.set_text(shown(s.get_value()) if shown else "%d" % round(s.get_value()))
+        changed(s.get_value())
+    scale.connect("value-changed", moved)
+    box.append(head)
     box.append(scale)
     box.scale = scale
+    box.name_label = name
     return box
 
 
@@ -81,6 +93,7 @@ class MarkPanel(Gtk.Box):
         self.backdrop = None
         self.swatches = []
         self.size_kind = "text"
+        self.strength_kind = "blur"
 
         # ---- style
         self.style_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
@@ -90,10 +103,18 @@ class MarkPanel(Gtk.Box):
                 cr.set_source_rgb(*markup.rgb(c))
                 cr.paint()
             self.colours.append(_swatch(paint, colour, lambda c=colour: owner.set_style("color", c), 24, 24))
-        self.custom = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), tooltip_text="Any colour")
-        self.custom.connect("notify::rgba", self._custom_colour)
+        self.recent = None                                       # the last colour picked with the wheel
+
+        def paint_recent(cr, w, h):
+            cr.set_source_rgb(*markup.rgb(self.recent or "#888888"))
+            cr.paint()
+        self.recent_swatch = _swatch(paint_recent, "Last custom colour",
+                                     lambda: owner.set_style("color", self.recent), 24, 24)
+        self.recent_swatch.set_visible(False)
+        self.colours.append(self.recent_swatch)
+        self.colours.append(_swatch(self._paint_wheel, "Any colour…", self._pick_colour, 24, 24))
+        self.custom = self.colours
         self.style_box.append(self.colours)
-        self.style_box.append(self.custom)
 
         # text
         self.text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -134,7 +155,7 @@ class MarkPanel(Gtk.Box):
                                0, 100)
         self.opacity = _slider("Opacity", lambda v: self.loading or owner.set_style("opacity", v / 100.0), 10, 100)
         self.size = _slider("Size", self._size_changed)
-        self.strength = _slider("Blur strength", lambda v: self.loading or owner.set_style("strength", v * 0.0004))
+        self.strength = _slider("Blur strength", self._strength_changed)
         self.fill = Gtk.CheckButton(label="Filled")
         self.fill.connect("toggled", lambda b: self.loading or owner.set_style("fill", b.get_active()))
         for w in (self.opacity, self.thickness, self.corners, self.size, self.strength, self.fill):
@@ -176,8 +197,15 @@ class MarkPanel(Gtk.Box):
             row.append(sw)
             return row, sw
         row, self.bg_switch = switch_row("Background", lambda on: owner.set_backdrop({} if on else None))
+        self.fold = Gtk.Button(icon_name="pan-down-symbolic", tooltip_text="Fold or unfold the settings (the background stays)")
+        self.fold.add_css_class("flat")
+        self.fold.add_css_class("lumi-small")
+        self.fold.connect("clicked", lambda *_: self._fold())
+        row.prepend(self.fold)
         left.append(row)
         self.bg_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.bg_reveal = Gtk.Revealer(child=self.bg_body, reveal_child=True, transition_duration=150)
+        self.bg_reveal.set_hexpand(False)
         grid = _grid(4)
         for ident in [a[0] for a in markup.ABSTRACT]:
             self._swatch_to(grid, ident, ident.title(), {"bg": ident}, lambda b, k=ident: b["bg"] == k, 54, 40)
@@ -195,25 +223,14 @@ class MarkPanel(Gtk.Box):
         grid.append(_swatch(self._paint_checker, "Transparent", lambda: owner.set_backdrop({"bg": "none"}), 54, 40,
                             lambda: self.backdrop and self.backdrop["bg"] == "none"))
         self.bg_body.append(grid)
-        pictures = markup.backdrop_images()
-        if pictures:
-            self.bg_body.append(_heading("Pictures"))
-            grid = _grid(4)
-            for path in pictures:
-                def paint(cr, w, h, p=path):
-                    markup.paint_background(cr, w, h, dict(markup.NEW_BACKDROP, bg="image", image=p))
-                grid.append(_swatch(paint, os.path.basename(path),
-                                    lambda p=path: owner.set_backdrop({"bg": "image", "image": p}), 54, 40,
-                                    lambda p=path: self.backdrop and self.backdrop.get("image") == p and
-                                    self.backdrop["bg"] == "image"))
-            self.bg_body.append(grid)
         more = Gtk.Button(label="Choose background…")
-        more.connect("clicked", lambda *_: owner.choose_file(
-            "Choose a background", lambda p: owner.set_backdrop({"bg": "image", "image": p}),
-            (markup.backdrop_folders() + ["/usr/share/backgrounds"])[0]))
+        more.connect("clicked", lambda *_: owner.choose_background())
         self.bg_body.append(more)
 
-        self.bg_body.append(_heading("Picture shape"))
+        self.bg_body.append(_heading("Background dimension"))
+        self.dimension = Gtk.Label(xalign=0)
+        self.dimension.add_css_class("dim-label")
+        self.bg_body.append(self.dimension)
         self.shapes = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=4,
                                   max_children_per_line=4, homogeneous=True, column_spacing=4, row_spacing=4)
         for name, _ratio in markup.RATIOS:
@@ -254,16 +271,32 @@ class MarkPanel(Gtk.Box):
             {"bg_radius": v / 1000}), 0, 80)
         for w in (self.shadow_size, self.shadow_alpha, self.bg_corner):
             self.bg_body.append(w)
-        hint = Gtk.Label(label="Drag the edges, or the picture, on the image.", xalign=0, wrap=True, max_width_chars=1,
+        self.bg_body.append(_heading("Title"))
+        self.title = Gtk.Entry(placeholder_text="Above the picture")
+        self.title.connect("changed", lambda e: self.loading or owner.set_backdrop({"title": e.get_text()}))
+        self.bg_body.append(self.title)
+        self.bg_body.append(_heading("Caption"))
+        self.caption = Gtk.Entry(placeholder_text="Under the picture")
+        self.caption.connect("changed", lambda e: self.loading or owner.set_backdrop({"caption": e.get_text()}))
+        self.bg_body.append(self.caption)
+        reset = Gtk.Button(label="Reset the background settings", margin_top=6)
+        reset.connect("clicked", lambda *_: owner.set_backdrop({"reset": True}))
+        self.bg_body.append(reset)
+        hint = Gtk.Label(label="Move the picture: use the pointer tool, or hold Ctrl and drag (or Ctrl + arrow keys). "
+                               "Drag the edges to resize the background.", xalign=0, wrap=True, max_width_chars=1,
                          hexpand=True)
         hint.add_css_class("dim-label")
         self.bg_body.append(hint)
-        left.append(self.bg_body)
-        self.backdrop_section = self.left
+        left.append(self.bg_reveal)
 
         # ---- layers, the top one first
         self.layer_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=8)
         self.append(section("Layers", self.layer_list))
+
+    def _fold(self):
+        on = not self.bg_reveal.get_reveal_child()
+        self.bg_reveal.set_reveal_child(on)
+        self.fold.set_icon_name("pan-down-symbolic" if on else "pan-end-symbolic")
 
     def _swatch_to(self, grid, ident, tip, changes, chosen, w, h):
         def paint(cr, w, h, k=ident):
@@ -298,6 +331,35 @@ class MarkPanel(Gtk.Box):
                 cr.rectangle(i, j, 8, 8)
                 cr.fill()
 
+    @staticmethod
+    def _paint_wheel(cr, w, h):
+        import math
+        import colorsys
+        cx, cy, radius = w / 2, h / 2, min(w, h) / 2
+        for i in range(24):
+            r, g, b = colorsys.hsv_to_rgb(i / 24, 0.85, 1)
+            cr.set_source_rgb(r, g, b)
+            cr.move_to(cx, cy)
+            cr.arc(cx, cy, radius, i / 24 * 2 * math.pi, (i + 1.3) / 24 * 2 * math.pi)
+            cr.fill()
+        cr.set_source_rgb(1, 1, 1)
+        cr.arc(cx, cy, radius * 0.28, 0, 2 * math.pi)
+        cr.fill()
+
+    def _pick_colour(self):
+        dialog = Gtk.ColorDialog(with_alpha=False)
+
+        def chosen(d, result):
+            try:
+                c = d.choose_rgba_finish(result)
+            except GLib.Error:
+                return
+            self.recent = "#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue))
+            self.recent_swatch.set_visible(True)
+            self.recent_swatch.area.queue_draw()
+            self.owner.set_style("color", self.recent)
+        dialog.choose_rgba(self.owner, None, None, chosen)
+
     def _pick_background_colour(self):
         dialog = Gtk.ColorDialog(with_alpha=False)
 
@@ -319,10 +381,9 @@ class MarkPanel(Gtk.Box):
         b.connect("clicked", lambda *_: self.owner.set_sticker({"image": path}))
         self.stickers.append(b)
 
-    def _custom_colour(self, button, _p):
+    def _strength_changed(self, value):
         if not self.loading:
-            c = button.get_rgba()
-            self.owner.set_style("color", "#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue)))
+            self.owner.set_style("cell" if self.strength_kind == "mosaic" else "strength", value * 0.0004)
 
     def _size_changed(self, value):
         if not self.loading:
@@ -330,7 +391,7 @@ class MarkPanel(Gtk.Box):
             self.owner.set_style(key, value * step)
 
     # ---- called by the window
-    def refresh(self, tool, layers, selected, backdrop, style):
+    def refresh(self, tool, layers, selected, backdrop, style, size=None):
         self.loading = True
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
@@ -342,7 +403,9 @@ class MarkPanel(Gtk.Box):
         self.thickness.set_visible(kind in shapes)
         self.corners.set_visible(kind == "rect")
         self.fill.set_visible(kind in ("rect", "ellipse"))
-        self.strength.set_visible(kind == "blur")
+        self.strength_kind = kind
+        self.strength.set_visible(kind in ("blur", "mosaic"))
+        self.strength.name_label.set_text("Block size" if kind == "mosaic" else "Blur strength")
         self.opacity.set_visible(kind in COLOURED or kind == "sticker")
         self.size.set_visible(kind in SIZES)
 
@@ -363,10 +426,8 @@ class MarkPanel(Gtk.Box):
         self.aligns[int(value("align", 1))].set_active(True)
         self.font.set_font_desc(__import__("gi").repository.Pango.FontDescription.from_string(
             value("font", "Sans")))
-        colour = Gdk.RGBA()
-        colour.parse(value("color", markup.PALETTE[0]))
-        self.custom.set_rgba(colour)
-        self.strength.scale.set_value(value("strength", 0.012) / 0.0004)
+        self.strength.scale.set_value(value("strength", 0.02 if kind == "mosaic" else 0.012,
+                                            "cell" if kind == "mosaic" else "strength") / 0.0004)
         if kind in SIZES:
             self.size_kind = kind
             key, default, step = SIZES[kind]
@@ -376,6 +437,11 @@ class MarkPanel(Gtk.Box):
         self.bg_switch.set_active(bool(backdrop))
         self.bg_body.set_sensitive(bool(backdrop))
         if backdrop:
+            if size:
+                self.dimension.set_text("%d × %d px" % size)
+            for entry, key in ((self.title, "title"), (self.caption, "caption")):
+                if entry.get_text() != backdrop.get(key, ""):
+                    entry.set_text(backdrop.get(key, ""))
             self.bg_corner.scale.set_value(backdrop.get("bg_radius", 0) * 1000)
             self.radius.scale.set_value(backdrop["radius"] * 1000)
             self.round_switch.set_active(backdrop["radius"] > 0)

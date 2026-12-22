@@ -3,9 +3,10 @@ import math
 
 from gi.repository import Gtk
 
-TOOLS = (("select", "Select and move"), ("pen", "Draw"), ("highlight", "Highlight"), ("line", "Line"),
+TOOLS = (("select", "Select, move, resize  (hold Ctrl with any tool)"), ("pen", "Draw"), ("highlight", "Highlight"), ("line", "Line"),
          ("arrow", "Arrow"), ("rect", "Rectangle"), ("ellipse", "Circle / mark an area"), ("number", "Numbered marker"),
-         ("text", "Text"), ("blur", "Blur"), ("sticker", "Sticker"), ("background", "Background"))
+         ("text", "Text (drag a frame)"), ("blur", "Blur"), ("mosaic", "Mosaic"), ("sticker", "Sticker"),
+         ("background", "Background"))
 
 
 def glyph(name):
@@ -78,6 +79,14 @@ def glyph(name):
                 cr.fill()
             cr.arc(10, 10.5, 3.8, 0.15 * math.pi, 0.85 * math.pi)
             cr.stroke()
+        elif name == "mosaic":
+            for row in range(3):
+                for col in range(3):
+                    if (row + col) % 2 == 0:
+                        cr.rectangle(3.5 + col * 4.5, 3.5 + row * 4.5, 4.5, 4.5)
+                        cr.fill()
+            cr.rectangle(3.5, 3.5, 13.5, 13.5)
+            cr.stroke()
         elif name == "background":
             cr.rectangle(3, 3.5, 14, 13)
             cr.stroke()
@@ -85,6 +94,29 @@ def glyph(name):
             cr.fill()
             cr.arc(13, 7.3, 1.6, 0, 2 * math.pi)
             cr.fill()
+        elif name.startswith("al-"):                         # text alignment
+            for i, (a, b) in enumerate(((3, 17), (6, 14), (3, 17), (7, 13))):
+                if name == "al-left":
+                    path((3, 4.5 + i * 4), (3 + (b - a) * 0.9, 4.5 + i * 4))
+                elif name == "al-centre":
+                    path((10 - (b - a) / 2, 4.5 + i * 4), (10 + (b - a) / 2, 4.5 + i * 4))
+                else:
+                    path((17 - (b - a) * 0.9, 4.5 + i * 4), (17, 4.5 + i * 4))
+            cr.stroke()
+        elif name.startswith("ly-"):                         # put a layer against the picture's edge / middle
+            how = name[3:]
+            if how in ("left", "right", "hcentre"):
+                x = {"left": 3, "right": 17, "hcentre": 10}[how]
+                path((x, 2.5), (x, 17.5))
+                cr.stroke()
+                cr.rectangle({"left": 3.5, "right": 7.5, "hcentre": 5.5}[how], 6, 9, 8)
+                cr.fill()
+            else:
+                y = {"top": 3, "bottom": 17, "vmiddle": 10}[how]
+                path((2.5, y), (17.5, y))
+                cr.stroke()
+                cr.rectangle(6, {"top": 3.5, "bottom": 7.5, "vmiddle": 5.5}[how], 8, 9)
+                cr.fill()
         elif name in ("undo", "redo"):
             if name == "redo":
                 cr.translate(20, 0)
@@ -101,7 +133,7 @@ def glyph(name):
 
 
 class Toolbar(Gtk.Box):
-    def __init__(self, picked, undo, redo):
+    def __init__(self, picked, undo, redo, text_align=None, layer_align=None):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=2, halign=Gtk.Align.CENTER, valign=Gtk.Align.START)
         self.add_css_class("lumi-toolpill")
         self.buttons = {}
@@ -132,3 +164,31 @@ class Toolbar(Gtk.Box):
         self.loading = True
         self.buttons[name].set_active(True)
         self.loading = False
+
+    def _extra(self, glyphs, run):
+        group = Gtk.Box(spacing=2)
+        group.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4, margin_top=6,
+                                   margin_bottom=6))
+        for name, tip, arg in glyphs:
+            b = Gtk.Button(child=glyph(name), tooltip_text=tip)
+            b.add_css_class("flat")
+            b.set_focus_on_click(False)
+            b.connect("clicked", lambda _b, a=arg: run(a))
+            group.append(b)
+        self.append(group)
+        return group
+
+    def add_groups(self, text_align, layer_align):
+        self.text_group = self._extra((("al-left", "Text: align left", 0), ("al-centre", "Text: centre", 1),
+                                       ("al-right", "Text: align right", 2)), text_align)
+        self.layer_group = self._extra((("ly-left", "Put at the left edge", "left"),
+                                        ("ly-hcentre", "Centre horizontally", "hcentre"),
+                                        ("ly-right", "Put at the right edge", "right"),
+                                        ("ly-top", "Put at the top", "top"),
+                                        ("ly-vmiddle", "Centre vertically", "vmiddle"),
+                                        ("ly-bottom", "Put at the bottom", "bottom")), layer_align)
+        self.show_context(False, False)
+
+    def show_context(self, text, layer):
+        self.text_group.set_visible(text)
+        self.layer_group.set_visible(layer)
