@@ -1,5 +1,6 @@
 """The side panel's content while marking up: style, stickers, background and the layer list."""
 import os
+import re
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
@@ -17,7 +18,7 @@ def _slider(label, changed, low=1, high=100, shown=None):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     head = Gtk.Box()
     name = Gtk.Label(label=label, xalign=0, hexpand=True)
-    value = Gtk.Label(xalign=1)
+    value = Gtk.Entry(xalign=1, width_chars=5, max_width_chars=6, has_frame=False)   # the number can be typed
     value.add_css_class("lumi-value")
     value.add_css_class("dim-label")
     head.append(name)
@@ -27,9 +28,27 @@ def _slider(label, changed, low=1, high=100, shown=None):
     scale.add_css_class("lumi-scale")
 
     def moved(s):
-        value.set_text(shown(s.get_value()) if shown else "%d" % round(s.get_value()))
+        text = shown(s.get_value()) if shown else "%d" % round(s.get_value())
+        if value.get_text() != text:
+            value.set_text(text)
         changed(s.get_value())
     scale.connect("value-changed", moved)
+
+    def typed(*_, grab=False):
+        found = re.search(r"-?\d+(?:\.\d+)?", value.get_text())
+        if found:
+            number = float(found.group())
+            show = shown or (lambda v: "%d" % round(v))
+            best = min(range(int(low), int(high) + 1), key=lambda v: abs(
+                float(re.search(r"-?\d+(?:\.\d+)?", show(v)).group()) - number))
+            scale.set_value(best)
+        value.set_text(shown(scale.get_value()) if shown else "%d" % round(scale.get_value()))
+        if grab:
+            scale.grab_focus()
+    value.connect("activate", lambda *_: typed(grab=True))
+    focus = Gtk.EventControllerFocus()
+    focus.connect("leave", typed)
+    value.add_controller(focus)
     box.append(head)
     box.append(scale)
     box.scale = scale
@@ -184,7 +203,13 @@ class MarkPanel(Gtk.Box):
         for w in (self.opacity, self.thickness, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
                   self.shape_box, self.clip):
             self.style_box.append(w)
-        self.style_section = section("Style", self.style_box)
+        self.no_style = Gtk.Label(label="Choose a tool or a layer to style it.", xalign=0, wrap=True)
+        self.no_style.add_css_class("dim-label")
+        self.style_box.append(self.no_style)
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=False,
+                                      propagate_natural_height=False, min_content_height=430, max_content_height=430)
+        scroller.set_child(self.style_box)
+        self.style_section = section("Style", scroller)
         self.append(self.style_section)
 
         # ---- stickers
@@ -521,7 +546,7 @@ class MarkPanel(Gtk.Box):
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
         shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")
-        self.style_section.set_visible(kind in COLOURED or kind in ("blur", "sticker"))
+        self.no_style.set_visible(not (kind in COLOURED or kind in ("blur", "mosaic", "sticker", "number")))
         self.colours.set_visible(kind in COLOURED and kind not in ("rect", "ellipse", "text"))
         self.text_box.set_visible(kind == "text")
         self.thickness.set_visible(kind in shapes)

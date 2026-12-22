@@ -841,6 +841,18 @@ class ImageView(Gtk.Widget):
                 if math.hypot((point[0] - lx) * width, (point[1] - ly) * height) * self.zoom * self._unit() >= 2:
                     layers[-1] = dict(layer, pts=layer["pts"] + (point,))
             else:
+                (ax, ay) = layer["pts"][0]
+                if getattr(self, "_square", False) and self._mode == "draw":
+                    # Ctrl: a square or circle, or a line at a multiple of 45 degrees
+                    ddx, ddy = (point[0] - ax) * width, (point[1] - ay) * height
+                    if layer["kind"] in markup.ENDS:
+                        reach = math.hypot(ddx, ddy)
+                        angle = round(math.atan2(ddy, ddx) / (math.pi / 4)) * (math.pi / 4)
+                        ddx, ddy = reach * math.cos(angle), reach * math.sin(angle)
+                    else:
+                        side = max(abs(ddx), abs(ddy))
+                        ddx, ddy = math.copysign(side, ddx), math.copysign(side, ddy)
+                    point = (ax + ddx / width, ay + ddy / height)
                 layers[-1] = dict(layer, pts=(layer["pts"][0], point))
         self.layers = tuple(layers)
         self._redraw()
@@ -1027,7 +1039,9 @@ class ImageView(Gtk.Widget):
                 self.emit("crop-changed")
             return
         if self.tool:
-            self._free = bool(_g.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
+            state = _g.get_current_event_state()
+            self._free = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            self._square = bool(state & Gdk.ModifierType.CONTROL_MASK)
             self._mark_update(dx, dy)
             return
         # a hand that trembles during a double-click must not drag the picture back to where it was

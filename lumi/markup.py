@@ -558,25 +558,34 @@ def stroke_styled(cr, layer, line):
         cr.new_path()
         step = max(3.0, unit * 3.2 * gap)
         stamp = _heart if style == "hearts" else _star
-        start = last = None
-        carried = 0.0
-        points = []
+        runs, run = [], None                                   # runs of connected points
         for kind, data in path:
             if kind == cairo.PATH_MOVE_TO:
-                start = last = data
-                points.append(data)
-                carried = 0.0
-            elif kind in (cairo.PATH_LINE_TO, cairo.PATH_CLOSE_PATH):
-                end = data if kind == cairo.PATH_LINE_TO else start
-                if last and end:
-                    length = math.hypot(end[0] - last[0], end[1] - last[1])
-                    d = step - carried if carried else step
-                    while d <= length + 1e-6:
-                        t = d / length if length else 0
-                        points.append((last[0] + (end[0] - last[0]) * t, last[1] + (end[1] - last[1]) * t))
-                        d += step
-                    carried = (carried + length) % step if carried else length % step
-                    last = end
+                run = [data]
+                runs.append(run)
+            elif kind == cairo.PATH_LINE_TO and run is not None:
+                run.append(data)
+            elif kind == cairo.PATH_CLOSE_PATH and run:
+                run.append(run[0])
+        points = []
+        for run in runs:
+            lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(run, run[1:])]
+            total = sum(lengths)
+            if total <= 0:
+                continue
+            closed = math.hypot(run[0][0] - run[-1][0], run[0][1] - run[-1][1]) < 1e-6
+            count = max(1, round(total / step))
+            every = total / count if closed else step          # a closed outline is shared out evenly: no overlaps
+            ds = [k * every for k in range(count)] if closed else \
+                [k * step for k in range(int(total / step + 1e-6) + 1)]
+            seg, before = 0, 0.0
+            for d in ds:
+                while seg < len(lengths) - 1 and before + lengths[seg] < d:
+                    before += lengths[seg]
+                    seg += 1
+                t = (d - before) / lengths[seg] if lengths[seg] else 0.0
+                a, b = run[seg], run[seg + 1]
+                points.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
         for x, y in points:
             stamp(cr, x, y, unit * 1.3)
         cr.fill()
@@ -653,16 +662,19 @@ def _paint_layer(cr, layer, width, height):
         (ax, ay), (bx, by) = pts
         x0, y0, w, h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
 
-        def shape():
+        def shape(d=0.0):                                       # d > 0 grows the shape, d < 0 shrinks it
             cr.new_path()
+            if w + 2 * d < 1 or h + 2 * d < 1:
+                return False
             if kind == "rect":
-                rounded(cr, x0, y0, w, h, min(w, h) * layer.get("round", 0.08))
+                rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, min(w, h) * layer.get("round", 0.08) + d))
             else:
                 cr.save()
                 cr.translate(x0 + w / 2, y0 + h / 2)
-                cr.scale(w / 2, h / 2)
+                cr.scale(w / 2 + d, h / 2 + d)
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
+            return True
         if w > 0.5 and h > 0.5:
             if layer.get("marker"):
                 shape()
@@ -675,21 +687,11 @@ def _paint_layer(cr, layer, width, height):
                     cr.fill()
                 if layer.get("stroke", not fill):
                     cr.set_source_rgb(r, g, b)
-                    align = layer.get("stroke_align", "center")
-                    if align == "center":
-                        shape()
+                    # inside / outside: the line is centred on a path moved half its width in or out, so hearts,
+                    # stars and dashes are never cut off or hidden under the fill
+                    d = {"inside": -line / 2, "center": 0.0, "outside": line / 2}[layer.get("stroke_align", "center")]
+                    if shape(d):
                         stroke_styled(cr, layer, line)
-                    else:                                           # inside / outside: stroke twice as wide, keep half
-                        cr.save()
-                        shape()
-                        if align == "outside":
-                            cr.rectangle(-1e6, -1e6, 2e6, 2e6)
-                            cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-                        cr.clip()
-                        shape()
-                        cr.set_line_width(line * 2)
-                        stroke_styled(cr, layer, line * 2)
-                        cr.restore()
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
         x0, y0, x1, y1, pad, layout = _frame(layer, width, height)

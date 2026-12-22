@@ -498,11 +498,11 @@ class Window(Gtk.ApplicationWindow):
     def _drawn(self, view):
         layers = view.layers
         self._put_layers(layers)
-        if layers and layers[-1]["kind"] == "sticker" and self.tool == "sticker":
-            self.pick_tool("select")                    # ready to size it
-            self.view.select(len(layers) - 1)
-        elif layers and layers[-1]["kind"] == "text" and not layers[-1]["text"]:
+        if layers and layers[-1]["kind"] == "text" and not layers[-1]["text"]:
             self._ask_text(view, 0.0, 0.0, len(layers) - 1)      # a frame was drawn: type into it
+        elif layers:
+            self.view.selected = len(layers) - 1          # listed (and chosen) at once; the tool stays
+            self._sync_panel()
 
     def pick_tool(self, name):
         if not self._editable():
