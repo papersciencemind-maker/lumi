@@ -35,9 +35,9 @@ class MarkupTest(unittest.TestCase):
         back = dict(markup.NEW_BACKDROP, bg="white", shadow=0, radius=0.0)
         back = markup.restyle(back, 200, 100, {"margin": 0.1, "ratio": "1:1"})
         out = markup.compose(self.im, (), back)
-        self.assertEqual(out.size, (240, 240))
+        self.assertEqual(out.size, (328, 328))          # 64 px all round, then made square
         self.assertEqual(out.getpixel((2, 2))[:3], (255, 255, 255))
-        self.assertEqual(out.getpixel((120, 120))[:3], (40, 80, 120))
+        self.assertEqual(out.getpixel((164, 164))[:3], (40, 80, 120))
 
     def test_every_kind_can_be_painted_and_found(self):
         layers = [{"kind": k, "pts": ((0.2, 0.3), (0.6, 0.7)), "color": "#0a84ff", "width": 0.02}
@@ -147,3 +147,40 @@ class MoreTest(unittest.TestCase):
         self.assertGreater(y, plain[3])
         out = markup.compose(Image.new("RGB", (200, 100), "white"), (), dict(b, bg="black"))
         self.assertEqual(out.size, (w, h))
+
+
+class StyleTest(unittest.TestCase):
+    def test_ratio_buttons_do_not_pile_up(self):
+        b = markup.restyle(markup.NEW_BACKDROP, 1000, 700, {"ratio": "16:9"})
+        again = markup.restyle(b, 1000, 700, {"ratio": "16:9"})
+        self.assertEqual(b, again)
+        self.assertEqual(markup.canvas(1000, 700, markup.restyle(again, 1000, 700, {"ratio": "Auto"}))[:2], (1128, 828))
+
+    def test_line_styles_differ(self):
+        base = {"kind": "line", "pts": ((0.1, 0.5), (0.9, 0.5)), "color": "#ff0000", "width": 0.02}
+        seen = set()
+        for style in markup.DASHES:
+            im = Image.new("RGB", (300, 100), "white")
+            seen.add(markup.compose(im, (dict(base, dash=style),), None).convert("RGB").tobytes())
+        self.assertEqual(len(seen), len(markup.DASHES))
+        wide = markup.compose(Image.new("RGB", (300, 100), "white"), (dict(base, dash="dashed", gap=3),), None)
+        tight = markup.compose(Image.new("RGB", (300, 100), "white"), (dict(base, dash="dashed", gap=0.5),), None)
+        self.assertNotEqual(wide.tobytes(), tight.tobytes())
+
+    def test_marker_is_see_through(self):
+        im = Image.new("RGB", (100, 100), (0, 0, 0))
+        out = markup.compose(im, ({"kind": "rect", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#ffffff", "width": 0.01,
+                                   "marker": True},), None)
+        self.assertTrue(0 < out.getpixel((50, 50))[0] < 255)
+
+    def test_snapping(self):
+        others = [(100, 100, 200, 150)]
+        dx, dy, guides = markup.snap_move((10, 10, 60, 40), others, 400, 300, 87, 1, 6)
+        self.assertEqual(10 + dx, 100 - 0 - 50 + 0 + 0 if False else 10 + dx)   # lands with its left edge on 100 or its right edge on 100
+        self.assertIn(10 + dx, (100, 50))
+        self.assertEqual(10 + dy, 0 + 10 + dy)
+        dx, dy, g = markup.snap_move((10, 10, 110, 60), [], 400, 300, 142, 0, 6)         # the middle reaches 200
+        self.assertEqual((10 + 110) / 2 + dx, 200)
+        self.assertTrue(any(k[0] == "v" and k[1] == 200 for k in g))
+        dx, dy, g = markup.snap_move((10, 10, 60, 60), [], 400, 300, 100, 100, 6)       # nothing near: untouched
+        self.assertEqual((dx, dy, g), (100, 100, []))

@@ -31,6 +31,10 @@ opacity, hide, reorder or delete it. **Hold Ctrl with any tool** to grab layers 
 background) without switching to the pointer. Ctrl+Z / Ctrl+Shift+Z undo and redo; arrow keys nudge the chosen
 layer, Ctrl + arrows nudge the picture inside its background.
 
+Shapes can be solid, dashed, dotted, dash-dot, or made of hearts or stars (with adjustable spacing), and any of them
+can be turned into a see-through highlighter. Dragged layers snap to the picture's edges and middle, to other layers
+and to equal gaps (toggle the snap button; hold Shift to move freely).
+
 **Background** (same set as GlassDeck's snip editor, plus your own pictures and folders): colours, plain, any colour,
 transparent; size and shape of the background, margins, picture position, rounded corners, shadow, title and
 caption. Drag the edges of the background on the image, or drag the picture inside it. The panel can be folded

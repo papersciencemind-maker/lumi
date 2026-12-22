@@ -9,6 +9,17 @@ TOOLS = (("select", "Select, move, resize  (hold Ctrl with any tool)"), ("pen", 
          ("background", "Background"))
 
 
+def markup_rounded(cr, x, y, w, h, vertical=False):
+    r = 1.2
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+    cr.fill()
+
+
 def glyph(name):
     """A small line icon drawn here, so it does not depend on the icon theme."""
     area = Gtk.DrawingArea(content_width=22, content_height=22)
@@ -105,18 +116,29 @@ def glyph(name):
             cr.stroke()
         elif name.startswith("ly-"):                         # put a layer against the picture's edge / middle
             how = name[3:]
+            cr.set_line_width(1.25)
             if how in ("left", "right", "hcentre"):
-                x = {"left": 3, "right": 17, "hcentre": 10}[how]
-                path((x, 2.5), (x, 17.5))
+                guide = {"left": 3.0, "right": 17.0, "hcentre": 10.0}[how]
+                path((guide, 3), (guide, 17))
                 cr.stroke()
-                cr.rectangle({"left": 3.5, "right": 7.5, "hcentre": 5.5}[how], 6, 9, 8)
-                cr.fill()
+                for y, length in ((6.0, 11.0), (11.0, 7.0)):
+                    x0 = {"left": guide + 2, "right": guide - 2 - length, "hcentre": guide - length / 2}[how]
+                    markup_rounded(cr, x0, y, length, 3.4)
             else:
-                y = {"top": 3, "bottom": 17, "vmiddle": 10}[how]
-                path((2.5, y), (17.5, y))
+                guide = {"top": 3.0, "bottom": 17.0, "vmiddle": 10.0}[how]
+                path((3, guide), (17, guide))
                 cr.stroke()
-                cr.rectangle(6, {"top": 3.5, "bottom": 7.5, "vmiddle": 5.5}[how], 8, 9)
-                cr.fill()
+                for x, length in ((6.0, 11.0), (11.0, 7.0)):
+                    y0 = {"top": guide + 2, "bottom": guide - 2 - length, "vmiddle": guide - length / 2}[how]
+                    markup_rounded(cr, x, y0, 3.4, length, vertical=True)
+        elif name == "snap":
+            cr.set_dash([2.2, 2.2])
+            path((10, 2.5), (10, 17.5))
+            path((2.5, 10), (17.5, 10))
+            cr.stroke()
+            cr.set_dash([])
+            cr.arc(10, 10, 3.2, 0, 2 * math.pi)
+            cr.stroke()
         elif name in ("undo", "redo"):
             if name == "redo":
                 cr.translate(20, 0)
@@ -133,7 +155,7 @@ def glyph(name):
 
 
 class Toolbar(Gtk.Box):
-    def __init__(self, picked, undo, redo, text_align=None, layer_align=None):
+    def __init__(self, picked, undo, redo, snapped=lambda on: None):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=2, halign=Gtk.Align.CENTER, valign=Gtk.Align.START)
         self.add_css_class("lumi-toolpill")
         self.buttons = {}
@@ -151,6 +173,12 @@ class Toolbar(Gtk.Box):
             self.buttons[name] = b
             self.append(b)
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_start=4, margin_end=4, margin_top=6, margin_bottom=6))
+        self.snap = Gtk.ToggleButton(child=glyph("snap"), tooltip_text="Snap to edges, middles and equal gaps (hold Shift to move freely)",
+                                     active=True)
+        self.snap.add_css_class("flat")
+        self.snap.set_focus_on_click(False)
+        self.snap.connect("toggled", lambda b: snapped(b.get_active()))
+        self.append(self.snap)
         for name, tip, run in (("undo", "Undo (Ctrl+Z)", undo), ("redo", "Redo (Ctrl+Shift+Z)", redo)):
             b = Gtk.Button(child=glyph(name), tooltip_text=tip)
             b.add_css_class("flat")

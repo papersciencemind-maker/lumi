@@ -152,7 +152,7 @@ class Window(Gtk.ApplicationWindow):
         stage = Gtk.Overlay(child=self.view)
         stage.add_css_class("lumi-stage")
         stage.add_overlay(self.message)
-        self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo)
+        self.toolbar = Toolbar(self.pick_tool, self.undo, self.redo, self._snap_changed)
         self.toolbar.add_groups(self.set_text_align, self.align_layer)
         self.toolbar.set_visible(False)
         stage.set_hexpand(True)
@@ -387,7 +387,8 @@ class Window(Gtk.ApplicationWindow):
         if self.show_mark:
             v = self.view
             size = markup.canvas(v.picture.width, v.picture.height, e["backdrop"])[:2] if v.picture else None
-            panel.marks.refresh(self.tool, e["layers"], v.selected, e["backdrop"], self.style, size)
+            panel.marks.refresh(self.tool, e["layers"], v.selected, e["backdrop"], self.style, size,
+                                (v.picture.width, v.picture.height) if v.picture else None)
             chosen = e["layers"][v.selected] if v.selected is not None and v.selected < len(e["layers"]) else None
             self.toolbar.show_context(self.tool == "text" or bool(chosen and chosen["kind"] == "text"),
                                       chosen is not None)
@@ -519,7 +520,8 @@ class Window(Gtk.ApplicationWindow):
         name = {"text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}.get(key, key)
         if name == "width" and layer["kind"] == "highlight":
             value *= 4
-        if name not in layer and name != "opacity" and not (layer["kind"] == "text" and name in TEXT_STYLE) and \
+        if name not in layer and name not in ("opacity", "dash", "gap", "marker") and \
+                not (layer["kind"] == "text" and name in TEXT_STYLE) and \
                 not (layer["kind"] == "rect" and name == "round"):
             return
         if layer.get(name) != value:
@@ -560,6 +562,9 @@ class Window(Gtk.ApplicationWindow):
         self.last_backdrop = view.backdrop
         self._show_markup()
         self._sync()
+
+    def _snap_changed(self, on):
+        self.view.snap = on
 
     def set_text_align(self, how):
         self.set_style("align", how)

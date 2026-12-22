@@ -48,6 +48,9 @@ class ImageView(Gtk.Widget):
         self.style = {}                        # colour, sizes... for what is drawn next
         self.selected = None
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
+        self.snap = True                       # dragged layers click onto edges, middles and equal gaps
+        self.guides = []
+        self._free = False
         self.editing = False                   # a text layer is being typed: show its frame
         self._mode = None                      # what the current drag does while marking up
         self._frame_texture = (None, None)
@@ -443,6 +446,16 @@ class ImageView(Gtk.Widget):
 
     def _paint_selection(self, cr, layer, s):
         width, height = self.picture.width, self.picture.height
+        cr.set_line_width(1.2 / s)
+        cr.set_source_rgb(1.0, 0.18, 0.55)
+        for kind, at, a, b in self.guides:                       # snap guides
+            if kind == "v":
+                cr.move_to(at, a)
+                cr.line_to(at, b)
+            else:
+                cr.move_to(a, at)
+                cr.line_to(b, at)
+            cr.stroke()
         x0, y0, x1, y1 = markup.box(layer, width, height)
         cr.set_line_width(1.5 / s)
         for colour, offset in (((1, 1, 1), 0), ((0.04, 0.52, 1.0), 5 / s)):
@@ -509,6 +522,8 @@ class ImageView(Gtk.Widget):
             layer["pts"] = ((fx, fy), (fx, fy)) if kind not in markup.STROKES else ((fx, fy),)
             layer["width"] = st.get("width", 0.006) * (4 if kind == "highlight" else 1)
             layer["fill"] = st.get("fill", False)
+            if kind in ("pen", "line", "arrow", "rect", "ellipse"):
+                layer.update(dash=st.get("dash", "solid"), gap=st.get("gap", 1.0), marker=st.get("marker", False))
             if kind == "rect":
                 layer["round"] = st.get("round", 0.08)
             elif kind in ("blur", "mosaic"):
@@ -600,12 +615,31 @@ class ImageView(Gtk.Widget):
         width, height = self.picture.width, self.picture.height
         px, py = self._to_picture(self._at[0] + dx, self._at[1] + dy)
         layers = list(self.layers)
+        self.guides = []
+        snapping = self.snap and not self._free and self._mode in ("move", "shape")
+        if snapping:
+            others = [markup.box(l, width, height) for i, l in enumerate(self._before)
+                      if i != self.selected and not l.get("hidden")]
+            limit = 7 / max(1e-6, self.zoom * self._unit())
         if self._mode == "move":
             sx, sy = self._to_picture(*self._at)
-            layers[self.selected] = markup.moved(self._from, (px - sx) / width, (py - sy) / height)
+            mx, my = px - sx, py - sy
+            if snapping:
+                mx, my, self.guides = markup.snap_move(markup.box(self._from, width, height), others, width, height,
+                                                       mx, my, limit)
+            layers[self.selected] = markup.moved(self._from, mx / width, my / height)
         elif self._mode == "shape":
-            layers[self.selected] = markup.reshaped(self._before[self.selected], self._handle_name, px, py,
-                                                    width, height)
+            name = self._handle_name
+            if snapping and isinstance(name, str) and self._before[self.selected]["kind"] in markup.BOXES:
+                if "l" in name or "r" in name:
+                    px, target = markup.snap_value(px, others, width, 0, limit)
+                    if target is not None:
+                        self.guides.append(("v", px, 0, height))
+                if "t" in name or "b" in name:
+                    py, target = markup.snap_value(py, others, height, 1, limit)
+                    if target is not None:
+                        self.guides.append(("h", py, 0, width))
+            layers[self.selected] = markup.reshaped(self._before[self.selected], name, px, py, width, height)
         else:
             layer, point = layers[-1], (px / width, py / height)
             if self._mode == "place":
@@ -643,6 +677,9 @@ class ImageView(Gtk.Widget):
 
     def _mark_end(self):
         mode, self._mode = self._mode, None
+        if self.guides:
+            self.guides = []
+            self._redraw()
         if mode in (None, "pan"):
             return
         if mode in ("edge", "slide"):
@@ -786,6 +823,7 @@ class ImageView(Gtk.Widget):
                 self.emit("crop-changed")
             return
         if self.tool:
+            self._free = bool(_g.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK)
             self._mark_update(dx, dy)
             return
         # a hand that trembles during a double-click must not drag the picture back to where it was

@@ -58,6 +58,8 @@ def restyle(b, width, height, changes):
         elif key == "margin":
             out.update(l=value, r=value, t=value, b=value)
         elif key == "ratio":
+            base = max(64.0, 0.04 * long_side) / long_side          # Auto: a little room all round
+            out.update(l=base, r=base, t=base, b=base)
             ratio = dict(RATIOS).get(value)
             if ratio:
                 w, h = width + (out["l"] + out["r"]) * long_side, height + (out["t"] + out["b"]) * long_side
@@ -305,6 +307,74 @@ def aligned_layer(layer, how, width, height):
     return moved(layer, dx / width, dy / height)
 
 
+def _pull(features, targets, limit):
+    """The smallest shift that brings one of `features` onto one of `targets` (within `limit`), and that target."""
+    best = None
+    for f in features:
+        for t, tag in targets:
+            if abs(t - f) <= limit and (best is None or abs(t - f) < abs(best[0])):
+                best = (t - f, t, tag)
+    return best
+
+
+def _axis_targets(boxes, size, axis):
+    """Edges and middles of the picture and of the other layers, plus places that would make two gaps equal."""
+    lo, hi = (0, 2) if axis == 0 else (1, 3)
+    out = [(0, "edge"), (size / 2.0, "edge"), (float(size), "edge")]
+    for b in boxes:
+        out += [(b[lo], b), (b[lo] / 2 + b[hi] / 2, b), (b[hi], b)]
+    return out
+
+
+def _gap_targets(moving_size, boxes, axis, limit_range):
+    """Positions of a box of `moving_size` that put it as far from one neighbour as that neighbour is from the next."""
+    lo, hi = (0, 2) if axis == 0 else (1, 3)
+    ordered = sorted(boxes, key=lambda b: b[lo])
+    found = []
+    for a, b in zip(ordered, ordered[1:]):
+        gap = b[lo] - a[hi]
+        if gap > 1:
+            found.append((a[hi] + gap + 0, "gap"))          # starts one gap after the left one
+            found.append((b[lo] - gap - moving_size, "gap"))
+    return found
+
+
+def snap_move(moving, others, width, height, dx, dy, limit):
+    """Where a box (x0, y0, x1, y1) lands when dragged by (dx, dy): snapped to the picture's edges and middle, to
+    the edges and middles of other layers, and to equal gaps. Returns (dx, dy, guides); a guide is
+    ("v", x, y0, y1) or ("h", y, x0, x1)."""
+    guides = []
+    out = [dx, dy]
+    box = [moving[0] + dx, moving[1] + dy, moving[2] + dx, moving[3] + dy]
+    for axis in (0, 1):
+        lo, hi = (0, 2) if axis == 0 else (1, 3)
+        size = box[hi] - box[lo]
+        features = [box[lo], (box[lo] + box[hi]) / 2, box[hi]]
+        targets = _axis_targets(others, width if axis == 0 else height, axis)
+        found = _pull(features, targets, limit)
+        gaps = _pull([box[lo]], _gap_targets(size, others, axis, limit), limit)
+        if gaps and (not found or abs(gaps[0]) < abs(found[0])):
+            found = gaps
+        if found:
+            out[axis] += found[0]
+            for i in range(4):
+                box[i] += found[0] if i % 2 == axis else 0
+            tag = found[2]
+            other = (1, 3) if axis == 0 else (0, 2)
+            if isinstance(tag, (list, tuple)):
+                span = (min(box[other[0]], tag[other[0]]), max(box[other[1]], tag[other[1]]))
+            else:
+                span = (0, height if axis == 0 else width) if tag == "edge" else (box[other[0]], box[other[1]])
+            guides.append(("v" if axis == 0 else "h", found[1], *span))
+    return out[0], out[1], guides
+
+
+def snap_value(value, boxes, size, axis, limit):
+    """One edge being dragged: snapped like snap_move does. Returns (value, guide target or None)."""
+    found = _pull([value], _axis_targets(boxes, size, axis), limit)
+    return (value + found[0], found[1]) if found else (value, None)
+
+
 def mapped(layers, point, scale=1.0):
     """Every point through `point(x, y)`; used when the picture is turned, flipped or cropped."""
     out = []
@@ -339,6 +409,68 @@ def _sticker(cr, layer, x0, y0, x1, y1):
     PangoCairo.show_layout(cr, layout)
 
 
+DASHES = ("solid", "dashed", "dotted", "dash-dot", "hearts", "stars")
+
+
+def _heart(cr, x, y, r):
+    cr.move_to(x, y + r * 0.9)
+    cr.curve_to(x - r * 1.6, y - r * 0.2, x - r * 0.7, y - r * 1.2, x, y - r * 0.45)
+    cr.curve_to(x + r * 0.7, y - r * 1.2, x + r * 1.6, y - r * 0.2, x, y + r * 0.9)
+    cr.close_path()
+
+
+def _star(cr, x, y, r):
+    for i in range(10):
+        a = -math.pi / 2 + i * math.pi / 5
+        d = r * (1.15 if i % 2 == 0 else 0.5)
+        (cr.move_to if i == 0 else cr.line_to)(x + d * math.cos(a), y + d * math.sin(a))
+    cr.close_path()
+
+
+def stroke_styled(cr, layer, line):
+    """Stroke the current path as solid, dashed, dotted... or as a row of little hearts or stars."""
+    style, gap = layer.get("dash", "solid"), layer.get("gap", 1.0)
+    unit = max(line, 1.0)
+    if style == "dashed":
+        cr.set_dash([unit * 3 * gap, unit * 2 * gap])
+        cr.set_line_cap(cairo.LINE_CAP_BUTT)
+    elif style == "dotted":
+        cr.set_dash([0.01, unit * 2 * gap])
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    elif style == "dash-dot":
+        cr.set_dash([unit * 3 * gap, unit * 1.5 * gap, 0.01, unit * 1.5 * gap])
+    elif style in ("hearts", "stars"):
+        path = cr.copy_path_flat()
+        cr.new_path()
+        step = max(3.0, unit * 3.2 * gap)
+        stamp = _heart if style == "hearts" else _star
+        start = last = None
+        carried = 0.0
+        points = []
+        for kind, data in path:
+            if kind == cairo.PATH_MOVE_TO:
+                start = last = data
+                points.append(data)
+                carried = 0.0
+            elif kind in (cairo.PATH_LINE_TO, cairo.PATH_CLOSE_PATH):
+                end = data if kind == cairo.PATH_LINE_TO else start
+                if last and end:
+                    length = math.hypot(end[0] - last[0], end[1] - last[1])
+                    d = step - carried if carried else step
+                    while d <= length + 1e-6:
+                        t = d / length if length else 0
+                        points.append((last[0] + (end[0] - last[0]) * t, last[1] + (end[1] - last[1]) * t))
+                        d += step
+                    carried = (carried + length) % step if carried else length % step
+                    last = end
+        for x, y in points:
+            stamp(cr, x, y, unit * 1.3)
+        cr.fill()
+        return
+    cr.stroke()
+    cr.set_dash([])
+
+
 def paint_layer(cr, layer, width, height):
     """Any layer but blur, in picture pixel coordinates."""
     opacity = layer.get("opacity", 1.0)
@@ -357,12 +489,15 @@ def _paint_layer(cr, layer, width, height):
     pts = [(x * width, y * height) for x, y in layer["pts"]]
     line = layer.get("width", 0.004) * long_side
     r, g, b = rgb(layer.get("color", "#ff3b30"))
+    marker = layer.get("marker") and kind in ("pen", "line", "arrow", "rect", "ellipse")
+    if marker:
+        line *= 4 if kind in ("pen", "line", "arrow") else 1
     cr.save()
     cr.new_path()
     cr.set_line_cap(cairo.LINE_CAP_ROUND)
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
     cr.set_line_width(line)
-    cr.set_source_rgb(r, g, b)
+    cr.set_source_rgba(r, g, b, 0.42 if marker else 1)
     if kind in STROKES:
         if kind == "highlight":
             cr.set_source_rgba(r, g, b, 0.42)                 # see-through, the words below stay readable
@@ -374,7 +509,7 @@ def _paint_layer(cr, layer, width, height):
             cr.curve_to(cx + 2 / 3 * (px - cx), cy + 2 / 3 * (py - cy), mx + 2 / 3 * (px - mx), my + 2 / 3 * (py - my),
                         mx, my)
         cr.line_to(*pts[-1])
-        cr.stroke()
+        stroke_styled(cr, layer, line) if kind == "pen" else cr.stroke()
     elif kind in ENDS:
         (x0, y0), (x1, y1) = pts
         if kind == "arrow":
@@ -383,7 +518,7 @@ def _paint_layer(cr, layer, width, height):
             bx, by = x1 - head * math.cos(a), y1 - head * math.sin(a)
             cr.move_to(x0, y0)
             cr.line_to(bx + head * 0.3 * math.cos(a), by + head * 0.3 * math.sin(a))
-            cr.stroke()
+            stroke_styled(cr, layer, line)
             cr.move_to(x1, y1)
             for side in (1, -1):
                 cr.line_to(bx + side * head * 0.55 * math.sin(a), by - side * head * 0.55 * math.cos(a))
@@ -394,7 +529,7 @@ def _paint_layer(cr, layer, width, height):
         else:
             cr.move_to(x0, y0)
             cr.line_to(x1, y1)
-            cr.stroke()
+            stroke_styled(cr, layer, line)
     elif kind in ("rect", "ellipse"):
         (ax, ay), (bx, by) = pts
         x0, y0, w, h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
@@ -407,7 +542,10 @@ def _paint_layer(cr, layer, width, height):
                 cr.scale(w / 2, h / 2)
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
-            cr.fill() if layer.get("fill") else cr.stroke()
+            if layer.get("fill") or layer.get("marker"):
+                cr.fill()
+            else:
+                stroke_styled(cr, layer, line)
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
         x0, y0, x1, y1, pad, layout = _frame(layer, width, height)

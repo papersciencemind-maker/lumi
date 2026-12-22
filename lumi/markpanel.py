@@ -150,6 +150,17 @@ class MarkPanel(Gtk.Box):
         self.text_box.append(row)
         self.style_box.append(self.text_box)
 
+        row = Gtk.Box(spacing=8)
+        row.append(Gtk.Label(label="Line", xalign=0, hexpand=True))
+        self.dash = Gtk.DropDown.new_from_strings(["Solid", "Dashed", "Dotted", "Dash-dot", "Hearts", "Stars"])
+        self.dash.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
+            "dash", markup.DASHES[d.get_selected()]))
+        row.append(self.dash)
+        self.dash_row = row
+        self.gap = _slider("Spacing", lambda v: self.loading or owner.set_style("gap", v / 50.0), 10, 200,
+                           lambda v: "%d%%" % round(v * 2))
+        self.marker = Gtk.CheckButton(label="Highlighter (see-through, wide)")
+        self.marker.connect("toggled", lambda b: self.loading or owner.set_style("marker", b.get_active()))
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
         self.corners = _slider("Corners  (sharp ↔ round)", lambda v: self.loading or owner.set_style("round", v / 200.0),
                                0, 100)
@@ -158,7 +169,8 @@ class MarkPanel(Gtk.Box):
         self.strength = _slider("Blur strength", self._strength_changed)
         self.fill = Gtk.CheckButton(label="Filled")
         self.fill.connect("toggled", lambda b: self.loading or owner.set_style("fill", b.get_active()))
-        for w in (self.opacity, self.thickness, self.corners, self.size, self.strength, self.fill):
+        for w in (self.opacity, self.thickness, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
+                  self.fill):
             self.style_box.append(w)
         self.style_section = section("Style", self.style_box)
         self.append(self.style_section)
@@ -240,10 +252,11 @@ class MarkPanel(Gtk.Box):
             b.connect("clicked", lambda _b, n=name: owner.set_backdrop({"ratio": n}))
             self.shapes.append(b)
         self.bg_body.append(self.shapes)
+        self.long_side = 1000
         self.margin_x = _slider("Margin left and right", lambda v: self.loading or owner.set_backdrop(
-            {"l": v / 400, "r": v / 400}), 0, 100)
+            {"l": v / self.long_side, "r": v / self.long_side}), 0, 400)
         self.margin_y = _slider("Margin above and below", lambda v: self.loading or owner.set_backdrop(
-            {"t": v / 400, "b": v / 400}), 0, 100)
+            {"t": v / self.long_side, "b": v / self.long_side}), 0, 400)
         self.bg_body.append(self.margin_x)
         self.bg_body.append(self.margin_y)
         self.bg_body.append(_heading("Picture position"))
@@ -391,7 +404,7 @@ class MarkPanel(Gtk.Box):
             self.owner.set_style(key, value * step)
 
     # ---- called by the window
-    def refresh(self, tool, layers, selected, backdrop, style, size=None):
+    def refresh(self, tool, layers, selected, backdrop, style, size=None, picture=None):
         self.loading = True
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
@@ -401,6 +414,10 @@ class MarkPanel(Gtk.Box):
         self.custom.set_visible(kind in COLOURED)
         self.text_box.set_visible(kind == "text")
         self.thickness.set_visible(kind in shapes)
+        lined = kind in ("pen", "line", "arrow", "rect", "ellipse")
+        self.dash_row.set_visible(lined)
+        self.marker.set_visible(lined)
+        self.gap.set_visible(lined)
         self.corners.set_visible(kind == "rect")
         self.fill.set_visible(kind in ("rect", "ellipse"))
         self.strength_kind = kind
@@ -417,6 +434,9 @@ class MarkPanel(Gtk.Box):
         self.thickness.scale.set_value(width / 0.0004)
         self.corners.scale.set_value(value("round", 0.08) * 200)
         self.opacity.scale.set_value(value("opacity", 1.0) * 100)
+        self.dash.set_selected(markup.DASHES.index(value("dash", "solid")))
+        self.gap.scale.set_value(value("gap", 1.0) * 50)
+        self.marker.set_active(bool(value("marker", False)))
         self.fill.set_active(bool(value("fill", False)))
         self.box_fill.set_active(bool(value("fill", False)))
         self.shadow.set_active(bool(value("shadow", True)))
@@ -448,8 +468,11 @@ class MarkPanel(Gtk.Box):
             self.shadow_switch.set_active(backdrop["shadow"] > 0)
             self.shadow_alpha.scale.set_value(max(1, backdrop["shadow"]))
             self.shadow_size.scale.set_value(backdrop.get("shadow_size", 0.015) * 1000)
-            self.margin_x.scale.set_value(min(100, (backdrop["l"] + backdrop["r"]) / 2 * 400))
-            self.margin_y.scale.set_value(min(100, (backdrop["t"] + backdrop["b"]) / 2 * 400))
+            L = max(picture) if picture else 1000
+            self.long_side = L
+            for slider, a, b in ((self.margin_x, "l", "r"), (self.margin_y, "t", "b")):
+                slider.scale.set_range(0, max(200, round(L * 0.5)))
+                slider.scale.set_value(round((backdrop[a] + backdrop[b]) / 2 * L))
         child = self.bg_body.get_first_child()
         while child:                                      # redraw every swatch: the ring moves
             grid = child
