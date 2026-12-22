@@ -50,6 +50,7 @@ class ImageView(Gtk.Widget):
         self.marquee = None
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
         self._blurs = (None, {}, set())        # blurred parts ready to draw: texture they are from, parts, being made
+        self.space = False
         self.ctrl = False                      # Ctrl is held: layers can be grabbed, whatever the tool
         self._hover = None
         self.picker = None                     # set while an eyedropper waits for a click on the picture
@@ -1106,6 +1107,15 @@ class ImageView(Gtk.Widget):
     def _from_middle(self, x, y):
         return x - self.get_width() / 2, y - self.get_height() / 2
 
+    def set_space(self, on):
+        """Space held while marking up: a drag moves the canvas, whatever the tool."""
+        on = bool(on)
+        if on == self.space:
+            return
+        self.space = on
+        if not self._mode:
+            self.set_cursor(Gdk.Cursor.new_from_name("grab") if on else self._tool_cursor())
+
     def set_ctrl(self, on):
         """Ctrl pressed or let go: the pointer tool is on loan, with its handles and cursors."""
         on = bool(on)
@@ -1197,6 +1207,11 @@ class ImageView(Gtk.Widget):
                 if x0 <= px <= x1 and y0 <= py <= y1:
                     self._mode = None
                     return
+            if self.space and self.picture:
+                self._before, self._at = self.layers, (x, y)
+                self._mode, self._pan0 = "pan", (self.ox, self.oy)
+                self.set_cursor(Gdk.Cursor.new_from_name("grabbing"))
+                return
             state = g.get_current_event_state()
             self._mark_begin(x, y, bool(state & Gdk.ModifierType.CONTROL_MASK), bool(state & Gdk.ModifierType.SHIFT_MASK))
             return
@@ -1228,6 +1243,8 @@ class ImageView(Gtk.Widget):
     def _drag_end(self, *_):
         if self.tool and not self.crop:
             self._mark_end()
+            if self.space:
+                self.set_cursor(Gdk.Cursor.new_from_name("grab"))
             self._no_drag = False
             return
         self._handle = None

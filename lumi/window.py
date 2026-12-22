@@ -268,7 +268,7 @@ class Window(Gtk.ApplicationWindow):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         keys.connect("key-released", self._key_up)
-        self.connect("notify::is-active", lambda *_: self.view.set_ctrl(False) if not self.is_active() else None)
+        self.connect("notify::is-active", lambda *_: (self.view.set_ctrl(False), self.view.set_space(False)) if not self.is_active() else None)
         self.add_controller(keys)
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._dropped)
@@ -1294,6 +1294,8 @@ class Window(Gtk.ApplicationWindow):
         name = Gdk.keyval_name(keyval) or ""
         if name in ("Control_L", "Control_R"):
             self.view.set_ctrl(False)
+        elif name == "space":
+            self.view.set_space(False)
         elif name in ("b", "B"):
             self.compare(False)
 
@@ -1308,6 +1310,9 @@ class Window(Gtk.ApplicationWindow):
         if isinstance(self.get_focus(), Gtk.Text) or self.view.typing:
             return False                  # typing: letters are letters
         if self.show_mark:
+            if name == "space" and self.view.picture and not (self.get_focus() and self.get_focus().is_ancestor(self.panel)):
+                self.view.set_space(True)                 # held: drag to move the canvas, as in Photoshop
+                return True
             if state & Gdk.ModifierType.CONTROL_MASK and name in ("z", "Z", "y"):
                 self.redo() if name == "y" or state & Gdk.ModifierType.SHIFT_MASK else self.undo()
                 return True
