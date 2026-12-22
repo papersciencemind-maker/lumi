@@ -104,8 +104,39 @@ def is_light(colour):
     return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
 
 
-def rounded(cr, x, y, w, h, r):
-    """A squircle-cornered rectangle, as MacMint draws them."""
+SQUIRCLE = True                  # corners are squircles (smooth) or ordinary round arcs; one switch for everything
+
+
+def corner_k():
+    """How much a corner setting is stretched, so squircles and round corners look about as big."""
+    return 1.45 if SQUIRCLE else 1.2
+
+
+def rounded(cr, x, y, w, h, r, radii=None):
+    """A rectangle with rounded corners: squircles (as MacMint draws them) or round arcs, per the switch.
+    `radii` (top left, top right, bottom right, bottom left; pixels) sets each corner as a plain circle arc."""
+    if radii is None and not SQUIRCLE:
+        radii = (r * corner_k(),) * 4
+    if radii is not None:
+        tl, tr, br, bl = (max(0.0, v) for v in radii)
+        k = min(1.0, w / max(tl + tr, 1e-9), w / max(bl + br, 1e-9), h / max(tl + bl, 1e-9), h / max(tr + br, 1e-9))
+        tl, tr, br, bl = tl * k, tr * k, br * k, bl * k
+        cr.new_sub_path()
+        cr.move_to(x + tl, y)
+        cr.line_to(x + w - tr, y)
+        if tr > 0:
+            cr.arc(x + w - tr, y + tr, tr, -math.pi / 2, 0)
+        cr.line_to(x + w, y + h - br)
+        if br > 0:
+            cr.arc(x + w - br, y + h - br, br, 0, math.pi / 2)
+        cr.line_to(x + bl, y + h)
+        if bl > 0:
+            cr.arc(x + bl, y + h - bl, bl, math.pi / 2, math.pi)
+        cr.line_to(x, y + tl)
+        if tl > 0:
+            cr.arc(x + tl, y + tl, tl, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        return
     s = max(0.0, min(r * 1.45, w / 2.0, h / 2.0))
     if s <= 0:
         cr.rectangle(x, y, w, h)
@@ -117,6 +148,54 @@ def rounded(cr, x, y, w, h, r):
             t = math.pi / 2 * (1 - i / 12 if from_top else i / 12)
             cr.line_to(cx + sx * s * math.cos(t) ** (2 / 3.6), cy + sy * s * math.sin(t) ** (2 / 3.6))
     cr.close_path()
+
+
+def radii_px(layer, w, h, d=0.0):
+    """The layer's own corner radii in pixels (top left, top right, bottom right, bottom left), or None."""
+    f = layer.get("radii")
+    return tuple(max(0.0, v * min(w, h) + d) for v in f) if f else None
+
+
+def can_round(layer):
+    kind = layer["kind"]
+    return kind == "rect" or (kind in ("blur", "mosaic") and not layer.get("oval")) or \
+        (kind == "text" and bool(layer.get("fill") or layer.get("outline")))
+
+
+def corner_fractions(layer, width, height):
+    """The four corner radii as fractions of the shorter side."""
+    if layer.get("radii"):
+        return tuple(layer["radii"])
+    if "round" in layer:
+        r = layer["round"]
+    elif layer["kind"] == "text":
+        x0, y0, x1, y1 = box(layer, width, height)
+        r = layer["size"] * max(width, height) * 0.35 / max(1.0, min(x1 - x0, y1 - y0))
+    else:
+        r = 0.0 if layer["kind"] in ("blur", "mosaic") else 0.08
+    return (r,) * 4
+
+
+def corner_knobs(layer, width, height, unit):
+    """Where the round-corner buttons sit: {0..3: (x, y)} in picture pixels, `unit` = picture pixels per screen pixel."""
+    if not can_round(layer):
+        return {}
+    x0, y0, x1, y1 = box(layer, width, height)
+    m = min(x1 - x0, y1 - y0)
+    out = {}
+    for i, (cx, cy, sx, sy) in enumerate(((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1))):
+        t = 14 * unit + corner_fractions(layer, width, height)[i] * m * 0.7
+        out[i] = (cx + sx * t, cy + sy * t)
+    return out
+
+
+def knob_radius(layer, i, px, py, width, height, unit):
+    """The corner fraction that puts corner `i`'s button at picture point (px, py)."""
+    x0, y0, x1, y1 = box(layer, width, height)
+    m = max(1.0, min(x1 - x0, y1 - y0))
+    cx, cy, sx, sy = ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1))[i]
+    t = ((px - cx) * sx + (py - cy) * sy) / 2
+    return max(0.0, min(0.5, (t - 14 * unit) / 0.7 / m))
 
 
 # ---- turning Pillow pictures into something cairo can draw
@@ -667,7 +746,8 @@ def _paint_layer(cr, layer, width, height):
             if w + 2 * d < 1 or h + 2 * d < 1:
                 return False
             if kind == "rect":
-                rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, min(w, h) * layer.get("round", 0.08) + d))
+                rounded(cr, x0 - d, y0 - d, w + 2 * d, h + 2 * d, max(0.0, min(w, h) * layer.get("round", 0.08) + d),
+                        radii_px(layer, w, h, d))
             else:
                 cr.save()
                 cr.translate(x0 + w / 2, y0 + h / 2)
@@ -699,11 +779,12 @@ def _paint_layer(cr, layer, width, height):
         contrast = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
         if layer.get("fill"):                                 # a box behind the text, with its own colour and border
             radius = min(x1 - x0, y1 - y0) * layer["round"] if "round" in layer else size * 0.35
-            rounded(cr, x0, y0, x1 - x0, y1 - y0, radius)
+            corners = radii_px(layer, x1 - x0, y1 - y0)
+            rounded(cr, x0, y0, x1 - x0, y1 - y0, radius, corners)
             cr.set_source_rgb(*rgb(layer["box_color"]) if layer.get("box_color") else contrast)
             cr.fill()
             if layer.get("outline"):
-                rounded(cr, x0, y0, x1 - x0, y1 - y0, radius)
+                rounded(cr, x0, y0, x1 - x0, y1 - y0, radius, corners)
                 cr.set_source_rgb(*rgb(layer["outline_color"]) if layer.get("outline_color") else (r, g, b))
                 cr.set_line_width(max(1.0, size * 0.07))
                 cr.stroke()
@@ -753,14 +834,15 @@ def blur_shape(cr, layer, x, y, w, h):
         cr.arc(0, 0, 1, 0, 2 * math.pi)
         cr.restore()
     else:
-        rounded(cr, x, y, w, h, min(w, h) * layer.get("round", 0.0))
+        rounded(cr, x, y, w, h, min(w, h) * layer.get("round", 0.0), radii_px(layer, w, h))
 
 
 def border_of(layer):
     """A blur or mosaic layer's outline as a layer of its own (a rectangle or ellipse without fill), or None."""
     if layer["kind"] not in ("blur", "mosaic") or not layer.get("stroke") or layer.get("width", 0) <= 0:
         return None
-    keep = {k: layer[k] for k in ("pts", "color", "width", "dash", "gap", "round", "stroke_align") if k in layer}
+    keep = {k: layer[k] for k in ("pts", "color", "width", "dash", "gap", "round", "radii", "stroke_align") if k in layer}
+    keep.setdefault("round", 0.0)
     return dict(keep, kind="ellipse" if layer.get("oval") else "rect", fill=False, stroke=True)
 
 

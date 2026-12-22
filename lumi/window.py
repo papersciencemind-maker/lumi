@@ -198,6 +198,7 @@ class Window(Gtk.ApplicationWindow):
         wheel.connect("scroll", self._strip_scroll)
         self.strip_scroller.add_controller(wheel)
         self.strip_wanted = bool(info.load_settings().get("strip", True))
+        markup.SQUIRCLE = bool(info.load_settings().get("squircle", True))
         self.strip_revealer = Gtk.Revealer(child=self.strip_scroller, transition_duration=180,
                                            transition_type=Gtk.RevealerTransitionType.SLIDE_UP)
 
@@ -266,7 +267,8 @@ class Window(Gtk.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
-        keys.connect("key-released", lambda _c, k, *_: self.compare(False) if Gdk.keyval_name(k) in ("b", "B") else None)
+        keys.connect("key-released", self._key_up)
+        self.connect("notify::is-active", lambda *_: self.view.set_ctrl(False) if not self.is_active() else None)
         self.add_controller(keys)
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._dropped)
@@ -489,16 +491,45 @@ class Window(Gtk.ApplicationWindow):
         self._last_change = ((path, what), now)
         return e
 
-    def _put_layers(self, layers, what=None, sticky=False):
+    def _put_layers(self, layers, what=None, sticky=False, quick=False):
+        repeat = self._repeating(what)
         e = self._remember(what, sticky)
         e["layers"] = tuple(layers)
         self._show_markup()
+        if quick and repeat:
+            self._sync_soon()
+        else:
+            self._sync()
+
+    def _repeating(self, what):
+        key, at = self._last_change
+        return bool(what) and key == (self.current(), what) and time.monotonic() - at < 1.0
+
+    def _sync_soon(self):
+        """A slider is moving: only the title and buttons now, the whole panel once it rests."""
+        path = self.current()
+        e = self.edits.get(path, edit.NEUTRAL)
+        name = os.path.basename(path or "")
+        if path:
+            self.title_label.set_label(name + ("  •" if self._unsaved(path) else ""))
+        self.panel.save_button.set_sensitive(bool(path) and not edit.is_neutral(e))
+        self.panel.reset_button.set_sensitive(bool(e["layers"] or e["backdrop"]))
+        if getattr(self, "_sync_timer", 0):
+            GLib.source_remove(self._sync_timer)
+        self._sync_timer = GLib.timeout_add(350, self._sync_late)
+
+    def _sync_late(self):
+        self._sync_timer = 0
         self._sync()
+        return False
 
     def _drawn(self, view):
         layers = view.layers
+        added = len(layers) > len(self.edits.get(self.current(), edit.NEUTRAL)["layers"])
         self._put_layers(layers)
-        if layers and layers[-1]["kind"] == "text" and not layers[-1]["text"]:
+        if not added:
+            self._sync_panel()                            # moved or reshaped: the choice stays as it was
+        elif layers and layers[-1]["kind"] == "text" and not layers[-1]["text"]:
             self._ask_text(view, 0.0, 0.0, len(layers) - 1)      # a frame was drawn: type into it
         elif layers:
             self.view.selected = len(layers) - 1          # listed (and chosen) at once; the tool stays
@@ -519,6 +550,13 @@ class Window(Gtk.ApplicationWindow):
     def _selection(self):
         i = self.view.selected
         return i if i is not None and i < len(self.view.layers) else None
+
+    def set_squircle(self, on):
+        """Squircle corners (smooth) or ordinary round ones, for the background, the picture and every shape."""
+        markup.SQUIRCLE = bool(on)
+        info.save_setting("squircle", bool(on))
+        self.view._redraw()
+        self._sync()
 
     def set_style(self, key, value):
         self.set_styles({key: value})
@@ -546,11 +584,13 @@ class Window(Gtk.ApplicationWindow):
                         (layer["kind"] in ("rect", "text") or blurry) and name == "round" or \
                         (blurry and name == "oval"):
                     new[name] = value
+                    if name == "round":
+                        new.pop("radii", None)            # the slider sets all four corners at once
                     touched = name
             if new != layer:
                 layers[i] = new
         if touched and tuple(layers) != self.view.layers:
-            self._put_layers(layers, touched)
+            self._put_layers(layers, touched, quick=True)
 
     def set_sticker(self, sticker):
         self.style["sticker"] = sticker
@@ -574,10 +614,15 @@ class Window(Gtk.ApplicationWindow):
             base = old or self.last_backdrop or markup.NEW_BACKDROP
             new = markup.restyle(base, self.view.picture.width, self.view.picture.height, changes)
         if new != old:
-            e = self._remember("backdrop" + "".join(map(str, changes or ())))
+            what = "backdrop" + "".join(map(str, changes or ()))
+            repeat = self._repeating(what) and bool(changes)
+            e = self._remember(what)
             e["backdrop"] = new
             self._show_markup()
-            self._sync()
+            if repeat:
+                self._sync_soon()
+            else:
+                self._sync()
 
     def _backdrop_dragged(self, view):
         e = self._remember(None)
@@ -1245,8 +1290,17 @@ class Window(Gtk.ApplicationWindow):
         (self.add_css_class if self.is_fullscreen() else self.remove_css_class)("fullscreen")
         self._sync()
 
+    def _key_up(self, _c, keyval, _code, state):
+        name = Gdk.keyval_name(keyval) or ""
+        if name in ("Control_L", "Control_R"):
+            self.view.set_ctrl(False)
+        elif name in ("b", "B"):
+            self.compare(False)
+
     def _key(self, _c, keyval, _code, state):
         name = Gdk.keyval_name(keyval) or ""
+        if name in ("Control_L", "Control_R") and self.show_mark:
+            self.view.set_ctrl(True)
         if self.view.picker and name == "Escape":
             self.view.picker = None
             self.view.set_cursor(None)

@@ -50,6 +50,8 @@ class ImageView(Gtk.Widget):
         self.marquee = None
         self._pixels = (None, None, {})        # the picture's pixels, for mosaic
         self._blurs = (None, {}, set())        # blurred parts ready to draw: texture they are from, parts, being made
+        self.ctrl = False                      # Ctrl is held: layers can be grabbed, whatever the tool
+        self._hover = None
         self.picker = None                     # set while an eyedropper waits for a click on the picture
         self.snap = True                       # dragged layers click onto edges, middles and equal gaps
         self.guides = []
@@ -403,7 +405,10 @@ class ImageView(Gtk.Widget):
                 markup.paint_layer(cr, layer, width, height)
             for layer in selected:
                 self._paint_selection(cr, layer, s, len(selected) == 1)
-            if selected:
+            if self.ctrl and self._hover is not None and self._hover < len(self.layers) and \
+                    self._hover not in self.picks and self.layers[self._hover] not in selected:
+                self._paint_selection(cr, self.layers[self._hover], s, not selected)       # what a click would take
+            if selected or self.ctrl:
                 self._paint_guides(cr, s)
 
         waiting = []
@@ -444,18 +449,28 @@ class ImageView(Gtk.Widget):
             if border:
                 waiting.append(border)
         chosen = []
-        if self.tool == "select" or self.editing or self._mode in ("move", "shape", "marquee"):
+        if self.tool == "select" or self.editing or self.ctrl or self._mode in ("move", "shape", "round", "marquee"):
             chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
-        if waiting or chosen:
+        if waiting or chosen or (self.ctrl and self._hover is not None):
             paint(waiting, chosen)
 
     def _push_shape_clip(self, snapshot, layer, rect):
         """Clip to a blur or mosaic layer's shape: a (rounded) rectangle or an ellipse."""
         w, h = rect.get_width(), rect.get_height()
+        if layer.get("radii") and not layer.get("oval"):
+            m = min(w, h)
+            sizes = [Graphene.Size().init(*(min(f * m, w / 2, h / 2),) * 2) for f in layer["radii"]]
+            if max(f for f in layer["radii"]) * m <= 0.5:
+                snapshot.push_clip(rect)
+            else:
+                rr = Gsk.RoundedRect().init(rect, *sizes)
+                rr.normalize()
+                snapshot.push_rounded_clip(rr)
+            return
         if layer.get("oval"):
             radii = (w / 2, h / 2)
         else:
-            r = min(min(w, h) * layer.get("round", 0.0) * 1.45, w / 2, h / 2)
+            r = min(min(w, h) * layer.get("round", 0.0) * markup.corner_k(), w / 2, h / 2)
             radii = (r, r)
         if radii[0] <= 0.5 and radii[1] <= 0.5:
             snapshot.push_clip(rect)
@@ -576,6 +591,14 @@ class ImageView(Gtk.Widget):
             cr.fill_preserve()
             cr.set_source_rgb(0.04, 0.52, 1.0)
             cr.stroke()
+        if with_handles:                              # round-corner buttons, one for each corner
+            for x, y in markup.corner_knobs(layer, width, height, 1 / s).values():
+                cr.arc(x, y, 4.5 / s, 0, 2 * math.pi)
+                cr.set_source_rgb(1, 1, 1)
+                cr.fill_preserve()
+                cr.set_source_rgb(1.0, 0.5, 0.0)
+                cr.set_line_width(1.5 / s)
+                cr.stroke()
 
     # ---- marking up with the pointer
     def set_markup(self, layers, backdrop):
@@ -604,7 +627,7 @@ class ImageView(Gtk.Widget):
             self.fit = True
             self.zoom = self.target = self._fit_zoom()
             self.emit("zoom-changed")
-        self.set_cursor(Gdk.Cursor.new_from_name("crosshair") if tool not in (None, "select", "background") else None)
+        self.set_cursor(self._tool_cursor())
         self._redraw()
         self.emit("picked")
 
@@ -836,6 +859,11 @@ class ImageView(Gtk.Widget):
         tool = "select" if ctrl else self.tool            # Ctrl: the pointer tool, whatever is chosen
         if tool == "select":
             if len(self.picks) == 1 and self.selected < len(self.layers):
+                unit = 1 / max(1e-6, self.zoom * self._unit())
+                for i, (hx, hy) in markup.corner_knobs(self.layers[self.selected], width, height, unit).items():
+                    if math.hypot(px - hx, py - hy) <= near:
+                        self._mode, self._handle_name = "round", i
+                        return
                 for name, (hx, hy) in markup.handles(self.layers[self.selected], width, height).items():
                     if math.hypot(px - hx, py - hy) <= near * 1.4:
                         self._mode, self._handle_name = "shape", name
@@ -904,6 +932,12 @@ class ImageView(Gtk.Widget):
                 mx, my, self.guides = markup.snap_move(mine, others, width, height, mx, my, limit)
             for i, old in self._group.items():
                 layers[i] = markup.moved(old, mx / width, my / height)
+        elif self._mode == "round":
+            old = self._before[self.selected]
+            fractions = list(markup.corner_fractions(old, width, height))
+            unit = 1 / max(1e-6, self.zoom * self._unit())
+            fractions[self._handle_name] = markup.knob_radius(old, self._handle_name, px, py, width, height, unit)
+            layers[self.selected] = dict(old, radii=tuple(fractions))
         elif self._mode == "shape":
             name = self._handle_name
             if snapping and isinstance(name, str) and self._before[self.selected]["kind"] in markup.BOXES:
@@ -1072,8 +1106,55 @@ class ImageView(Gtk.Widget):
     def _from_middle(self, x, y):
         return x - self.get_width() / 2, y - self.get_height() / 2
 
+    def set_ctrl(self, on):
+        """Ctrl pressed or let go: the pointer tool is on loan, with its handles and cursors."""
+        on = bool(on)
+        if on == self.ctrl:
+            return
+        self.ctrl = on
+        self._hover = None
+        self._cursor_for(*self.pointer)
+        self._redraw()
+
+    def _tool_cursor(self):
+        return Gdk.Cursor.new_from_name("crosshair") if self.tool not in (None, "select", "background") else None
+
+    def _cursor_for(self, x, y):
+        """While Ctrl is held: a move cross over a layer, resize arrows over its handles."""
+        if self.crop or self.picker or self._mode or not self.picture or not self.tool:
+            return
+        if not self.ctrl:
+            if self._hover is not None:
+                self._hover = None
+                self._redraw()
+            self.set_cursor(self._tool_cursor())
+            return
+        width, height = self.picture.width, self.picture.height
+        px, py = self._to_picture(x, y)
+        near = 9 / max(1e-6, self.zoom * self._unit())
+        name = None
+        if len(self.picks) == 1 and self.selected is not None and self.selected < len(self.layers):
+            unit = 1 / max(1e-6, self.zoom * self._unit())
+            for hx, hy in markup.corner_knobs(self.layers[self.selected], width, height, unit).values():
+                if math.hypot(px - hx, py - hy) <= near:
+                    name = "pointer"
+            for key, (hx, hy) in () if name else markup.handles(self.layers[self.selected], width, height).items():
+                if math.hypot(px - hx, py - hy) <= near * 1.4:
+                    name = {"tl": "nwse-resize", "br": "nwse-resize", "tr": "nesw-resize", "bl": "nesw-resize",
+                            "t": "ns-resize", "b": "ns-resize", "l": "ew-resize", "r": "ew-resize"}.get(key, "crosshair")
+                    break
+        hover = markup.hit(self.layers, px, py, width, height, near)
+        if name is None:
+            name = "move" if hover is not None else "default"
+        if hover != self._hover:
+            self._hover = hover
+            self._redraw()
+        self.set_cursor(Gdk.Cursor.new_from_name(name))
+
     def _motion(self, _c, x, y):
         self.pointer = (x, y)
+        if self.ctrl:
+            self._cursor_for(x, y)
         if self.crop and self._handle is None:
             names = {"l": "ew-resize", "r": "ew-resize", "t": "ns-resize", "b": "ns-resize", "lt": "nwse-resize",
                      "rb": "nwse-resize", "rt": "nesw-resize", "lb": "nesw-resize", "move": "move"}

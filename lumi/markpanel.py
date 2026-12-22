@@ -29,7 +29,7 @@ def _slider(label, changed, low=1, high=100, shown=None):
 
     def moved(s):
         text = shown(s.get_value()) if shown else "%d" % round(s.get_value())
-        if value.get_text() != text:
+        if value.get_text() != text and not value.get_state_flags() & Gtk.StateFlags.FOCUS_WITHIN:     # never rewrite what is being typed
             value.set_text(text)
         changed(s.get_value())
     scale.connect("value-changed", moved)
@@ -48,7 +48,11 @@ def _slider(label, changed, low=1, high=100, shown=None):
     value.connect("activate", lambda *_: typed(grab=True))
     focus = Gtk.EventControllerFocus()
     focus.connect("leave", typed)
+    focus.connect("enter", lambda *_: GLib.idle_add(value.select_region, 0, -1))   # typing replaces the number
     value.add_controller(focus)
+    press = Gtk.GestureClick()                       # a click puts the caret down: select it all again
+    press.connect("released", lambda *_: GLib.idle_add(value.select_region, 0, -1))
+    value.add_controller(press)
     box.append(head)
     box.append(scale)
     box.scale = scale
@@ -211,6 +215,13 @@ class MarkPanel(Gtk.Box):
         self.size = _slider("Size", self._size_changed)
         self.strength = _slider("Blur strength", self._strength_changed)
         self._build_shape_box(owner)
+        self.squircle_row = Gtk.Box(spacing=8, tooltip_text="Smooth squircle corners (on) or ordinary round ones (off), "
+                                    "for the background, the picture and every shape")
+        self.squircle_row.append(Gtk.Label(label="Squircle corners", xalign=0, hexpand=True))
+        self.squircle = Gtk.Switch(valign=Gtk.Align.CENTER, active=markup.SQUIRCLE)
+        self.squircle.connect("notify::active", lambda sw, _p: self.loading or owner.set_squircle(sw.get_active()))
+        self.squircle_row.append(self.squircle)
+        self.style_box.append(self.squircle_row)
         for w in (self.opacity, self.thickness, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
                   self.shape_box, self.clip):
             self.style_box.append(w)
@@ -560,6 +571,7 @@ class MarkPanel(Gtk.Box):
     # ---- called by the window
     def refresh(self, tool, layers, selected, backdrop, style, size=None, picture=None):
         self.loading = True
+        self.squircle.set_active(markup.SQUIRCLE)
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
         shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")

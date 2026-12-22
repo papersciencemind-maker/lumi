@@ -291,3 +291,39 @@ class BlurShapeTest(unittest.TestCase):
         round_ = markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, round=0.5),), None)
         self.assertEqual(sharp.getpixel((11, 11))[:3], (255, 0, 0))
         self.assertEqual(round_.getpixel((11, 11))[:3], (255, 255, 255))
+
+
+class CornerTest(unittest.TestCase):
+    base = {"kind": "rect", "pts": ((0.1, 0.1), (0.9, 0.9)), "color": "#ff0000", "width": 0.01, "fill": True,
+            "fill_color": "#ff0000", "stroke": False}
+
+    def paint(self, **extra):
+        return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(self.base, **extra),), None)
+
+    def test_each_corner_alone(self):
+        im = self.paint(radii=(0.5, 0.0, 0.0, 0.0))
+        self.assertEqual(im.getpixel((11, 11))[:3], (255, 255, 255))      # the rounded one
+        self.assertEqual(im.getpixel((88, 11))[:3], (255, 0, 0))          # the sharp ones
+        self.assertEqual(im.getpixel((88, 88))[:3], (255, 0, 0))
+        self.assertEqual(im.getpixel((11, 88))[:3], (255, 0, 0))
+
+    def test_knob_round_trip(self):
+        layer = dict(self.base, radii=(0.2, 0.0, 0.0, 0.0))
+        knobs = markup.corner_knobs(layer, 100, 100, 1.0)
+        self.assertEqual(sorted(knobs), [0, 1, 2, 3])
+        f = markup.knob_radius(layer, 0, *knobs[0], 100, 100, 1.0)
+        self.assertAlmostEqual(f, 0.2, places=3)
+        self.assertEqual(markup.corner_knobs(dict(self.base, kind="ellipse"), 100, 100, 1.0), {})
+
+    def test_squircle_switch(self):
+        try:
+            markup.SQUIRCLE = True
+            smooth = self.paint(round=0.3)
+            markup.SQUIRCLE = False
+            plain = self.paint(round=0.3)
+        finally:
+            markup.SQUIRCLE = True
+        self.assertNotEqual(list(smooth.getdata()), list(plain.getdata()))
+        for im in (smooth, plain):
+            self.assertEqual(im.getpixel((50, 50))[:3], (255, 0, 0))
+            self.assertEqual(im.getpixel((10, 10))[:3], (255, 255, 255))
