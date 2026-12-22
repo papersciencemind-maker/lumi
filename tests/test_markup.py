@@ -32,7 +32,8 @@ class MarkupTest(unittest.TestCase):
         self.assertGreater(a[20:80, 120:180].std(), 100)
 
     def test_backdrop_makes_room_around(self):
-        back = dict(markup.NEW_BACKDROP, bg="white", pad=0.1, shadow=0, radius=0.0, ratio="1:1")
+        back = dict(markup.NEW_BACKDROP, bg="white", shadow=0, radius=0.0)
+        back = markup.restyle(back, 200, 100, {"margin": 0.1, "ratio": "1:1"})
         out = markup.compose(self.im, (), back)
         self.assertEqual(out.size, (240, 240))
         self.assertEqual(out.getpixel((2, 2))[:3], (255, 255, 255))
@@ -80,3 +81,38 @@ class MarkupTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackdropTest(unittest.TestCase):
+    def test_align_ratio_and_turn(self):
+        b = markup.restyle(markup.NEW_BACKDROP, 200, 100, {"margin": 0.1})
+        left = markup.restyle(b, 200, 100, {"align": (0, 0.5)})
+        self.assertEqual((left["l"], left["r"]), (0, 0.2))
+        self.assertEqual(markup.canvas(200, 100, left)[:2], markup.canvas(200, 100, b)[:2])
+        square = markup.restyle(b, 200, 100, {"ratio": "1:1"})
+        w, h, x, y = markup.canvas(200, 100, square)
+        self.assertEqual(w, h)
+        a = dict(b, l=0.0, t=0.3)
+        self.assertEqual(markup.turned(markup.turned(a, 1), -1), a)
+        self.assertEqual(markup.flipped(markup.flipped(a, True), True), a)
+        self.assertEqual(markup.turned(a, 1)["t"], 0.0)
+
+    def test_text_styles_and_lines(self):
+        base = {"kind": "text", "pts": ((0.5, 0.5),), "text": "Ab\nlonger line", "color": "#ffffff", "size": 0.1}
+        looks = set()
+        for extra in ({}, {"outline": True}, {"shadow": False}, {"align": 0}, {"align": 2}, {"italic": True},
+                      {"font": "Serif"}, {"fill": True}):
+            im = Image.new("RGB", (300, 200), (90, 90, 90))
+            looks.add(markup.compose(im, (dict(base, **extra),), None).convert("RGB").tobytes())
+        self.assertEqual(len(looks), 8)
+        empty = markup.compose(Image.new("RGB", (50, 50)), (dict(base, text=""),), None)
+        self.assertEqual(empty.convert("RGB").getbbox(), None)
+
+    def test_rect_corners_and_transparent_background(self):
+        im = Image.new("RGB", (100, 100), (0, 0, 0))
+        sharp = markup.compose(im, (dict(RED, round=0),), None).getpixel((26, 26))[:3]
+        rounded = markup.compose(im, (dict(RED, round=0.5),), None).getpixel((26, 26))[:3]
+        self.assertEqual(sharp, (255, 0, 0))
+        self.assertNotEqual(rounded, (255, 0, 0))
+        back = dict(markup.NEW_BACKDROP, bg="none", shadow=0)
+        self.assertEqual(markup.compose(im, (), back).getpixel((1, 1))[3], 0)

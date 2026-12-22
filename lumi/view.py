@@ -31,6 +31,7 @@ class ImageView(Gtk.Widget):
                     "moved": (GObject.SignalFlags.RUN_FIRST, None, ()),     # another part is on screen now
                     "drawn": (GObject.SignalFlags.RUN_FIRST, None, ()),     # the user changed the layers
                     "picked": (GObject.SignalFlags.RUN_FIRST, None, ()),    # another layer is selected
+                    "backdrop-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),   # its edges or place were dragged
                     "text-wanted": (GObject.SignalFlags.RUN_FIRST, None, (float, float, int))}
 
     def __init__(self):
@@ -44,6 +45,7 @@ class ImageView(Gtk.Widget):
         self.tool = None                       # None: not marking up
         self.style = {}                        # colour, sizes... for what is drawn next
         self.selected = None
+        self.editing = False                   # a text layer is being typed: show its frame
         self._mode = None                      # what the current drag does while marking up
         self._frame_texture = (None, None)
         self._no_drag = False
@@ -179,7 +181,7 @@ class ImageView(Gtk.Widget):
     def _fit_zoom(self):
         w, h = self._size()
         u = self._unit()
-        room = 2 * CROP_ROOM if self.crop else 0
+        room = 2 * CROP_ROOM if self.crop or (self.tool == "background" and self.backdrop) else 0
         return fit_zoom(w, h, (self.get_width() - room) / u, (self.get_height() - room) / u)
 
     def _clamp(self):
@@ -282,8 +284,9 @@ class ImageView(Gtk.Widget):
         u = self._unit()
         sw, sh = self._picture_size()
         # keep the picture's edge on a whole screen pixel, so that 100 % is sharp
-        left = round((self.get_width() / 2 + self.ox - sw * s / 2) / u) * u
-        top = round((self.get_height() / 2 + self.oy - sh * s / 2) / u) * u
+        dx, dy = self._shift()
+        left = round((self.get_width() / 2 + self.ox + dx - sw * s / 2) / u) * u
+        top = round((self.get_height() / 2 + self.oy + dy - sh * s / 2) / u) * u
         snapshot.save()
         snapshot.translate(Graphene.Point().init(left + sw * s / 2, top + sh * s / 2))
         snapshot.rotate(90 * self.turns)
@@ -312,6 +315,8 @@ class ImageView(Gtk.Widget):
             snapshot.pop()
         else:
             picture()
+        if frame and self.tool == "background":
+            self._snapshot_grips(snapshot, frame, s)
         if not self.crop and not self.hide_markup and (self.layers or self.selected is not None):
             self._snapshot_layers(snapshot, picture, s, left + sw * s / 2, top + sh * s / 2)
         snapshot.restore()
@@ -336,6 +341,31 @@ class ImageView(Gtk.Widget):
                 GLib.Bytes.new(bytes(surf.get_data())), surf.get_stride()))
         snapshot.append_texture(self._frame_texture[1],
                                 Graphene.Rect().init(-width * s / 2 - x * s, -height * s / 2 - y * s, cw * s, ch * s))
+
+    def _canvas_box(self):
+        """The finished result's rectangle in widget coordinates, unturned."""
+        px, py, pw, ph = self._picture_box()
+        s = pw / self.picture.width
+        cw, ch, x, y = markup.canvas(self.picture.width, self.picture.height, self.backdrop)
+        return px - x * s, py - y * s, cw * s, ch * s
+
+    def _snapshot_grips(self, snapshot, frame, s):
+        width, height = self.picture.width, self.picture.height
+        cw, ch, x, y = markup.canvas(width, height, frame)
+        x0, y0 = -width * s / 2 - x * s, -height * s / 2 - y * s
+        w, h = cw * s, ch * s
+        blue, white = rgba(0.04, 0.52, 1.0, 1), rgba(1, 1, 1, 1)
+        edge = Gsk.RoundedRect()
+        edge.init_from_rect(Graphene.Rect().init(x0, y0, w, h), 0)
+        snapshot.append_border(edge, [1.5] * 4, [blue] * 4)
+        for gx, gy, gw, gh in ((x0 + w / 2 - 14, y0 - 3, 28, 6), (x0 + w / 2 - 14, y0 + h - 3, 28, 6),
+                               (x0 - 3, y0 + h / 2 - 14, 6, 28), (x0 + w - 3, y0 + h / 2 - 14, 6, 28)):
+            grip = Gsk.RoundedRect()
+            grip.init_from_rect(Graphene.Rect().init(gx, gy, gw, gh), 3)
+            snapshot.push_rounded_clip(grip)
+            snapshot.append_color(white, Graphene.Rect().init(gx, gy, gw, gh))
+            snapshot.pop()
+            snapshot.append_border(grip, [1.2] * 4, [blue] * 4)
 
     def _snapshot_layers(self, snapshot, picture, s, middle_x, middle_y):
         width, height = self.picture.width, self.picture.height
@@ -373,7 +403,7 @@ class ImageView(Gtk.Widget):
                 snapshot.pop()
                 snapshot.pop()
         chosen = None
-        if self.tool == "select" and self.selected is not None and self.selected < len(self.layers):
+        if (self.tool == "select" or self.editing) and self.selected is not None and self.selected < len(self.layers):
             chosen = self.layers[self.selected]
         if waiting or chosen:
             paint(waiting, chosen)
@@ -397,13 +427,13 @@ class ImageView(Gtk.Widget):
 
     # ---- marking up with the pointer
     def set_markup(self, layers, backdrop):
-        resized = (self.backdrop is None) != (backdrop is None) or \
-            (backdrop and self.backdrop and (backdrop["pad"], backdrop["ratio"]) !=
-             (self.backdrop["pad"], self.backdrop["ratio"]))
+        sides = ("l", "r", "t", "b")
+        resized = ((self.backdrop is None) != (backdrop is None) or
+                   (backdrop and self.backdrop and [backdrop[k] for k in sides] != [self.backdrop[k] for k in sides]))
         self.layers, self.backdrop = tuple(layers), backdrop
         if self.selected is not None and self.selected >= len(self.layers):
             self.selected = None
-        if resized and self.picture and not self.crop:
+        if resized and self.picture and not self.crop and self._mode not in ("edge", "slide"):
             self._stop_zoom()
             self.ox = self.oy = 0.0
             self.fit = True
@@ -417,6 +447,12 @@ class ImageView(Gtk.Widget):
         self._mode = None
         if tool != "select":
             self.selected = None
+        if self.picture and not self.crop and self.backdrop:     # background: room around it to grab the edges
+            self._stop_zoom()
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.zoom = self.target = self._fit_zoom()
+            self.emit("zoom-changed")
         self.set_cursor(Gdk.Cursor.new_from_name("crosshair") if tool not in (None, "select", "background") else None)
         self._redraw()
         self.emit("picked")
@@ -471,6 +507,27 @@ class ImageView(Gtk.Widget):
                 self._mode, self._pan0 = "pan", (self.ox, self.oy)
             else:
                 self._mode, self._from = "move", self.layers[index]
+        elif tool == "background" and self.backdrop:
+            cx, cy, cw, ch = self._canvas_box()
+            px, py, pw, ph = self._picture_box()
+            grab = 10
+            sides = ""
+            if abs(y - cy) < grab and cx - grab < x < cx + cw + grab:
+                sides += "t"
+            elif abs(y - cy - ch) < grab and cx - grab < x < cx + cw + grab:
+                sides += "b"
+            if abs(x - cx) < grab and cy - grab < y < cy + ch + grab:
+                sides += "l"
+            elif abs(x - cx - cw) < grab and cy - grab < y < cy + ch + grab:
+                sides += "r"
+            self._pan0 = (self.ox, self.oy)
+            self._start = dict(self.backdrop), (px, py, pw, ph)
+            if sides:
+                self._mode, self._sides = "edge", sides
+            elif px <= x <= px + pw and py <= y <= py + ph:
+                self._mode = "slide"
+            else:
+                self._mode = "pan"
         elif tool == "background" or tool is None:
             self._mode, self._pan0 = "pan", (self.ox, self.oy)
         elif tool == "text":
@@ -490,6 +547,9 @@ class ImageView(Gtk.Widget):
             return
         if self._mode == "pan":
             self._pan_to(self._pan0[0] + dx, self._pan0[1] + dy)
+            return
+        if self._mode in ("edge", "slide"):
+            self._backdrop_drag(dx, dy)
             return
         width, height = self.picture.width, self.picture.height
         px, py = self._to_picture(self._at[0] + dx, self._at[1] + dy)
@@ -513,9 +573,41 @@ class ImageView(Gtk.Widget):
         self.layers = tuple(layers)
         self._redraw()
 
+    def _backdrop_drag(self, dx, dy):
+        """Drag an edge of the result (the picture stays where it is on screen) or slide the picture in it."""
+        start, (px, py, pw, ph) = self._start
+        k = pw / self.picture.width                         # screen units per picture pixel
+        unit = k * max(self.picture.width, self.picture.height)
+        b = dict(start)
+        if self._mode == "slide":
+            move = max(-start["l"], min(start["r"], dx / unit))
+            b["l"], b["r"] = start["l"] + move, start["r"] - move
+            move = max(-start["t"], min(start["b"], dy / unit))
+            b["t"], b["b"] = start["t"] + move, start["b"] - move
+        else:
+            for side, sign, d in (("l", -1, dx), ("r", 1, dx), ("t", -1, dy), ("b", 1, dy)):
+                if side in self._sides:
+                    b[side] = max(0.0, min(1.0, start[side] + sign * d / unit))
+        self.backdrop = b
+        if self._mode == "edge":                            # keep the picture still on screen
+            nx, ny, _w, _h = self._picture_box()
+            self.ox += px - nx
+            self.oy += py - ny
+        self._redraw()
+
     def _mark_end(self):
         mode, self._mode = self._mode, None
         if mode in (None, "pan"):
+            return
+        if mode in ("edge", "slide"):
+            if self.backdrop != self._start[0]:
+                self.emit("backdrop-changed")
+            self._stop_zoom()
+            self.ox = self.oy = 0.0
+            self.fit = True
+            self.zoom = self.target = self._fit_zoom()
+            self.emit("zoom-changed")
+            self._redraw()
             return
         if mode == "draw":
             layer = self.layers[-1]
@@ -531,14 +623,28 @@ class ImageView(Gtk.Widget):
 
     def _pan_to(self, ox, oy):
         self.ox, self.oy = ox, oy
-        self._clamp()
+        if self._mode != "edge":
+            self._clamp()
         self._redraw()
         self.emit("moved")
+
+    def _shift(self):
+        """How far the picture's middle is from the middle of what is shown (they differ when the margins do)."""
+        frame = self._frame()
+        if not frame:
+            return 0.0, 0.0
+        W, H = self.picture.width, self.picture.height
+        cw, ch, x, y = markup.canvas(W, H, frame)
+        s = self.zoom * self._unit()
+        sx, sy = (x + W / 2 - cw / 2) * s, (y + H / 2 - ch / 2) * s
+        return ((sx, sy), (-sy, sx), (-sx, -sy), (sy, -sx))[self.turns % 4]
 
     def _picture_box(self):
         s = self.zoom * self._unit()
         w, h = self._picture_size()
-        return (self.get_width() / 2 + self.ox - w * s / 2, self.get_height() / 2 + self.oy - h * s / 2, w * s, h * s)
+        dx, dy = self._shift()
+        return (self.get_width() / 2 + self.ox + dx - w * s / 2, self.get_height() / 2 + self.oy + dy - h * s / 2,
+                w * s, h * s)
 
     def _crop_box(self):
         px, py, pw, ph = self._picture_box()

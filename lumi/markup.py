@@ -40,8 +40,54 @@ ABSTRACT = (
 PLAIN = (("black", "#141416"), ("gray", "#8e8e93"), ("white", "#ffffff"))
 RATIOS = (("Auto", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 3 / 2), ("16:9", 16 / 9), ("4:5", 4 / 5),
           ("9:16", 9 / 16))
-NEW_BACKDROP = {"bg": "sunset", "color": "#5e5ce6", "image": None, "pad": 0.06, "radius": 0.015, "shadow": 40,
-                "ratio": "Auto"}
+# l, r, t, b: space between the picture and the edge of the result, as fractions of the picture's long side
+NEW_BACKDROP = {"bg": "sunset", "color": "#5e5ce6", "image": None, "l": 0.06, "r": 0.06, "t": 0.06, "b": 0.06,
+                "radius": 0.015, "shadow": 40, "bg_radius": 0.0}
+ALIGNS = ((0, 0), (0.5, 0), (1, 0), (0, 0.5), (0.5, 0.5), (1, 0.5), (0, 1), (0.5, 1), (1, 1))
+
+
+def restyle(b, width, height, changes):
+    """A backdrop with `changes` applied. Besides plain keys: "margin" (all four sides), "ratio" (name: grow the
+    short side evenly) and "align" ((x, y) in 0..1: slide the picture inside the result, size kept)."""
+    out = dict(b)
+    long_side = max(width, height)
+    for key, value in changes.items():
+        if key == "margin":
+            out.update(l=value, r=value, t=value, b=value)
+        elif key == "ratio":
+            ratio = dict(RATIOS).get(value)
+            if ratio:
+                w, h = width + (out["l"] + out["r"]) * long_side, height + (out["t"] + out["b"]) * long_side
+                if w / h < ratio:
+                    extra = (h * ratio - w) / long_side / 2
+                    out["l"], out["r"] = out["l"] + extra, out["r"] + extra
+                else:
+                    extra = (w / ratio - h) / long_side / 2
+                    out["t"], out["b"] = out["t"] + extra, out["b"] + extra
+        elif key == "align":
+            ax, ay = value
+            total = out["l"] + out["r"]
+            out["l"], out["r"] = total * ax, total * (1 - ax)
+            total = out["t"] + out["b"]
+            out["t"], out["b"] = total * ay, total * (1 - ay)
+        else:
+            out[key] = value
+    return out
+
+
+def turned(b, direction):
+    """The backdrop of a picture turned a quarter clockwise (1) or the other way (-1)."""
+    if not b:
+        return b
+    if direction > 0:
+        return dict(b, l=b["b"], t=b["l"], r=b["t"], b=b["r"])
+    return dict(b, l=b["t"], t=b["r"], r=b["b"], b=b["l"])
+
+
+def flipped(b, horizontal):
+    if not b:
+        return b
+    return dict(b, l=b["r"], r=b["l"]) if horizontal else dict(b, t=b["b"], b=b["t"])
 
 
 def rgb(colour):
@@ -108,18 +154,28 @@ def picture(path, limit=2400):
 
 
 # ---- geometry of layers
-def _text_layout(cr, text, size):
+def _text_layout(cr, text, size, family="Sans", bold=True, italic=False, align=1):
     layout = PangoCairo.create_layout(cr)
-    font = Pango.FontDescription("Sans Bold")
+    font = Pango.FontDescription(family or "Sans")
+    font.set_weight(Pango.Weight.BOLD if bold else Pango.Weight.NORMAL)
+    font.set_style(Pango.Style.ITALIC if italic else Pango.Style.NORMAL)
     font.set_absolute_size(max(4.0, size) * Pango.SCALE)
     layout.set_font_description(font)
     layout.set_text(text, -1)
+    if "\n" in text:                              # lines line up inside the block that is as wide as the longest
+        layout.set_width(layout.get_size()[0])
+        layout.set_alignment((Pango.Alignment.LEFT, Pango.Alignment.CENTER, Pango.Alignment.RIGHT)[align])
     return layout
 
 
-def _measure(text, size):
+def _text(cr, layer, size):
+    return _text_layout(cr, layer["text"] or "Text", size, layer.get("font", "Sans"), layer.get("bold", True),
+                        layer.get("italic", False), layer.get("align", 1))
+
+
+def _measure(layer, size):
     cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
-    return _text_layout(cr, text, size).get_pixel_size()
+    return _text(cr, layer, size).get_pixel_size()
 
 
 def box(layer, width, height):
@@ -131,7 +187,7 @@ def box(layer, width, height):
         x, y = pts[0]
         size = layer["size"] * long_side
         if kind == "text":
-            w, h = _measure(layer["text"], size)
+            w, h = _measure(layer, size)
             pad = size * 0.3 if layer.get("fill") else 0
             return x - w / 2 - pad, y - (h + pad) / 2, x + w / 2 + pad, y + (h + pad) / 2
         half = size / 2
@@ -286,7 +342,7 @@ def paint_layer(cr, layer, width, height):
         x0, y0, w, h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
         if w > 0.5 and h > 0.5:
             if kind == "rect":
-                rounded(cr, x0, y0, w, h, min(w, h) * 0.08)
+                rounded(cr, x0, y0, w, h, min(w, h) * layer.get("round", 0.08))
             else:
                 cr.save()
                 cr.translate(x0 + w / 2, y0 + h / 2)
@@ -294,24 +350,31 @@ def paint_layer(cr, layer, width, height):
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
             cr.fill() if layer.get("fill") else cr.stroke()
-    elif kind == "text":
+    elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
-        layout = _text_layout(cr, layer["text"], size)
+        layout = _text(cr, layer, size)
         w, h = layout.get_pixel_size()
         x, y = pts[0][0] - w / 2, pts[0][1] - h / 2
+        ink = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
         if layer.get("fill"):
             x0, y0, x1, y1 = box(layer, width, height)
             rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
             cr.fill()
-            cr.set_source_rgb(*((0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)))
+            cr.set_source_rgb(*ink)
             cr.move_to(x, y)
             PangoCairo.show_layout(cr, layout)
-        else:                                                 # a thin outline keeps it readable anywhere
-            cr.move_to(x, y)
-            PangoCairo.layout_path(cr, layout)
-            cr.set_line_width(size * 0.12)
-            cr.set_source_rgba(*((0, 0, 0, 0.55) if is_light(layer["color"]) else (1, 1, 1, 0.75)))
-            cr.stroke()
+        else:
+            if layer.get("shadow", True):                     # a soft shadow: a few faint copies spread around
+                for i, (dx, dy) in enumerate(((0, 1), (0.6, 1.4), (-0.6, 1.4), (0, 2), (0, 0.4))):
+                    cr.move_to(x + dx * size * 0.035, y + dy * size * 0.035)
+                    cr.set_source_rgba(0, 0, 0, 0.22)
+                    PangoCairo.show_layout(cr, layout)
+            if layer.get("outline"):
+                cr.move_to(x, y)
+                PangoCairo.layout_path(cr, layout)
+                cr.set_line_width(size * 0.14)
+                cr.set_source_rgba(*((0, 0, 0, 0.9) if is_light(layer["color"]) else (1, 1, 1, 0.95)))
+                cr.stroke()
             cr.move_to(x, y)
             cr.set_source_rgb(r, g, b)
             PangoCairo.show_layout(cr, layout)
@@ -343,23 +406,19 @@ def canvas(width, height, backdrop):
     """Size of the finished result and where the picture sits in it: (w, h, x, y)."""
     if not backdrop:
         return width, height, 0, 0
-    pad = backdrop["pad"] * max(width, height)
-    w, h = width + 2 * pad, height + 2 * pad
-    ratio = dict(RATIOS).get(backdrop.get("ratio"))
-    if ratio:                                                 # grow the short side, the picture stays centred
-        if w / h < ratio:
-            w = h * ratio
-        else:
-            h = w / ratio
-    w, h = round(w), round(h)
-    return w, h, (w - width) // 2, (h - height) // 2
+    long_side = max(width, height)
+    x, y = backdrop["l"] * long_side, backdrop["t"] * long_side
+    return round(width + x + backdrop["r"] * long_side), round(height + y + backdrop["b"] * long_side), round(x), round(y)
 
 
-def paint_background(cr, w, h, backdrop):
+def paint_background(cr, w, h, backdrop, corner=0):
     cr.save()
-    cr.rectangle(0, 0, w, h)
+    rounded(cr, 0, 0, w, h, corner)
     cr.clip()
     bg = backdrop["bg"]
+    if bg == "none":                                          # transparent
+        cr.restore()
+        return
     plain = dict(PLAIN)
     found = picture(backdrop["image"]) if bg == "image" and backdrop.get("image") else None
     if found:
@@ -408,11 +467,11 @@ def paint_frame(cr, width, height, backdrop):
     w, h, x, y = canvas(width, height, backdrop)
     cr.save()
     cr.translate(-x, -y)
-    paint_background(cr, w, h, backdrop)
-    cr.restore()
     long_side = max(width, height)
+    paint_background(cr, w, h, backdrop, backdrop.get("bg_radius", 0) * long_side)
+    cr.restore()
     paint_shadow(cr, 0, 0, width, height, backdrop["radius"] * long_side, backdrop["shadow"],
-                 min(backdrop["pad"], 0.05) * long_side)
+                 min(min(backdrop["l"], backdrop["r"], backdrop["t"], backdrop["b"]) + 0.02, 0.05) * long_side)
 
 
 def compose(im, layers, backdrop):

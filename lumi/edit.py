@@ -344,7 +344,7 @@ def save(im, e, target, original=None):
     out = render(im, e)
     if e["layers"] or e["backdrop"]:
         out = markup.compose(out, e["layers"], e["backdrop"])
-        if im.mode != "RGBA" or e["backdrop"]:
+        if im.mode != "RGBA" and not e["backdrop"]:
             out = out.convert("RGB")
     options = {}
     try:
@@ -381,6 +381,7 @@ def rotate(e, direction, size=None):
     """direction 1 = clockwise, -1 = the other way. A crop frame and drawings turn with the picture.
     size: the finished picture's (width, height) before turning, to keep drawings the same thickness."""
     e["layers"] = markup.mapped(e["layers"], (lambda x, y: (1 - y, x)) if direction > 0 else (lambda x, y: (y, 1 - x)))
+    e["backdrop"] = markup.turned(e["backdrop"], direction)
     e["quarter"] = (e["quarter"] + direction) % 4
     if e["crop"]:
         x, y, w, h = e["crop"]
@@ -389,6 +390,7 @@ def rotate(e, direction, size=None):
 
 def flip(e, horizontal):
     e["layers"] = markup.mapped(e["layers"], (lambda x, y: (1 - x, y)) if horizontal else (lambda x, y: (x, 1 - y)))
+    e["backdrop"] = markup.flipped(e["backdrop"], horizontal)
     key = "flip_h" if horizontal != bool(e["quarter"] % 2) else "flip_v"
     e[key] = not e[key]
     e["angle"] = -e["angle"]

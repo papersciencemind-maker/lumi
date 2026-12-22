@@ -24,25 +24,32 @@ def _slider(label, changed, low=1, high=100):
     return box
 
 
-def _swatch(paint, tip, clicked, width=30, height=24):
+def _swatch(paint, tip, clicked, width=30, height=24, chosen=None):
     area = Gtk.DrawingArea(content_width=width, content_height=height)
 
-    def draw(_a, cr, w, h):
-        markup.rounded(cr, 1, 1, w - 2, h - 2, 6)
+    def draw(widget, cr, w, h):
+        markup.rounded(cr, 3, 3, w - 6, h - 6, 7)
         cr.save()
         cr.clip()
         paint(cr, w, h)
         cr.restore()
-        markup.rounded(cr, 1.5, 1.5, w - 3, h - 3, 6)
-        cr.set_source_rgba(0.5, 0.5, 0.5, 0.6)
+        markup.rounded(cr, 3.5, 3.5, w - 7, h - 7, 7)
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.55)
         cr.set_line_width(1)
         cr.stroke()
+        if chosen and chosen():
+            markup.rounded(cr, 1, 1, w - 2, h - 2, 9)
+            c = widget.get_color()
+            cr.set_source_rgb(0.04, 0.52, 1.0)
+            cr.set_line_width(2)
+            cr.stroke()
     area.set_draw_func(draw)
     b = Gtk.Button(child=area, tooltip_text=tip)
     b.add_css_class("flat")
     b.add_css_class("lumi-swatch")
     b.set_focus_on_click(False)
     b.connect("clicked", lambda *_: clicked())
+    b.area = area
     return b
 
 
@@ -51,13 +58,29 @@ def _grid(columns=6):
                        max_children_per_line=12, homogeneous=True, column_spacing=0, row_spacing=0)
 
 
+def _heading(text):
+    label = Gtk.Label(label=text, xalign=0, margin_top=4)
+    label.add_css_class("lumi-subtitle")
+    return label
+
+
+def _toggle(label, tip, changed, icon=False):
+    b = Gtk.ToggleButton(label=label, tooltip_text=tip)
+    b.set_focus_on_click(False)
+    b.connect("toggled", lambda b: changed(b.get_active()))
+    return b
+
+
 class MarkPanel(Gtk.Box):
-    """`owner` is the window: style(key, value), sticker(dict), backdrop(changes or None), and the layer list."""
+    """`owner` is the window: set_style(key, value), set_sticker(dict), set_backdrop(changes or None), layer_*."""
 
     def __init__(self, owner):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.owner = owner
         self.loading = False
+        self.backdrop = None
+        self.swatches = []
+        self.size_kind = "text"
 
         # ---- style
         self.style_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
@@ -71,12 +94,49 @@ class MarkPanel(Gtk.Box):
         self.custom.connect("notify::rgba", self._custom_colour)
         self.style_box.append(self.colours)
         self.style_box.append(self.custom)
+
+        # text
+        self.text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.font = Gtk.FontDialogButton(dialog=Gtk.FontDialog(), level=Gtk.FontLevel.FAMILY, use_font=True,
+                                         hexpand=True)
+        self.font.connect("notify::font-desc", lambda b, _p: self.loading or owner.set_style(
+            "font", b.get_font_desc().get_family() or "Sans"))
+        self.text_box.append(self.font)
+        row = Gtk.Box(spacing=4, homogeneous=True)
+        self.bold = _toggle("B", "Bold", lambda on: self.loading or owner.set_style("bold", on))
+        self.italic = _toggle("I", "Italic", lambda on: self.loading or owner.set_style("italic", on))
+        self.bold.add_css_class("lumi-bold")
+        self.italic.add_css_class("lumi-italic")
+        row.append(self.bold)
+        row.append(self.italic)
+        self.aligns = []
+        for i, (mark, tip) in enumerate((("⯇", "Align left"), ("≡", "Centre"), ("⯈", "Align right"))):
+            b = _toggle(mark, tip, lambda on, i=i: on and not self.loading and owner.set_style("align", i))
+            if self.aligns:
+                b.set_group(self.aligns[0])
+            self.aligns.append(b)
+            row.append(b)
+        self.text_box.append(row)
+        row = Gtk.Box(spacing=12)
+        self.shadow = Gtk.CheckButton(label="Shadow")
+        self.shadow.connect("toggled", lambda b: self.loading or owner.set_style("shadow", b.get_active()))
+        self.outline = Gtk.CheckButton(label="Border")
+        self.outline.connect("toggled", lambda b: self.loading or owner.set_style("outline", b.get_active()))
+        self.box_fill = Gtk.CheckButton(label="Box")
+        self.box_fill.connect("toggled", lambda b: self.loading or owner.set_style("fill", b.get_active()))
+        for w in (self.shadow, self.outline, self.box_fill):
+            row.append(w)
+        self.text_box.append(row)
+        self.style_box.append(self.text_box)
+
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
+        self.corners = _slider("Corners  (sharp ↔ round)", lambda v: self.loading or owner.set_style("round", v / 200.0),
+                               0, 100)
         self.size = _slider("Size", self._size_changed)
         self.strength = _slider("Blur strength", lambda v: self.loading or owner.set_style("strength", v * 0.0004))
         self.fill = Gtk.CheckButton(label="Filled")
         self.fill.connect("toggled", lambda b: self.loading or owner.set_style("fill", b.get_active()))
-        for w in (self.thickness, self.size, self.strength, self.fill):
+        for w in (self.thickness, self.corners, self.size, self.strength, self.fill):
             self.style_box.append(w)
         self.style_section = section("Style", self.style_box)
         self.append(self.style_section)
@@ -102,47 +162,136 @@ class MarkPanel(Gtk.Box):
         self.sticker_section = section("Stickers", box)
         self.append(self.sticker_section)
 
-        # ---- background
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8)
-        grid = _grid(5)
-        none = Gtk.Button(label="✕", tooltip_text="No background")
-        none.add_css_class("flat")
-        none.connect("clicked", lambda *_: owner.set_backdrop(None))
+        # ---- background, laid out like GlassDeck's
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8)
+        row = Gtk.Box(spacing=8)
+        row.append(Gtk.Label(label="Use a background", xalign=0, hexpand=True))
+        self.bg_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.bg_switch.connect("notify::active", lambda s, _p: self.loading or owner.set_backdrop(
+            {} if s.get_active() else None))
+        row.append(self.bg_switch)
+        box.append(row)
+        self.bg_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.bg_body.append(_heading("Background"))
+        grid = _grid(4)
+        for ident in [a[0] for a in markup.ABSTRACT]:
+            self._swatch_to(grid, ident, ident.title(), {"bg": ident},
+                            lambda b, k=ident: b["bg"] == k, 54, 40)
+        self.bg_body.append(grid)
+        self.bg_body.append(_heading("Plain"))
+        grid = _grid(4)
+        for ident, colour in markup.PLAIN:
+            def paint(cr, w, h, c=colour):
+                cr.set_source_rgb(*markup.rgb(c))
+                cr.paint()
+            grid.append(_swatch(paint, ident.title(), lambda k=ident: owner.set_backdrop({"bg": k}), 54, 40,
+                                lambda k=ident: self.backdrop and self.backdrop["bg"] == k))
+        custom = _swatch(lambda cr, w, h: self._paint_gear(cr, w, h), "Any colour", self._pick_background_colour,
+                         54, 40, lambda: self.backdrop and self.backdrop["bg"] == "color")
+        grid.append(custom)
+        none = _swatch(self._paint_checker, "Transparent", lambda: owner.set_backdrop({"bg": "none"}), 54, 40,
+                       lambda: self.backdrop and self.backdrop["bg"] == "none")
         grid.append(none)
-        for ident in [a[0] for a in markup.ABSTRACT] + [p[0] for p in markup.PLAIN]:
-            def paint(cr, w, h, k=ident):
-                markup.paint_background(cr, w, h, dict(markup.NEW_BACKDROP, bg=k))
-            grid.append(_swatch(paint, ident.title(), lambda k=ident: owner.set_backdrop({"bg": k}), 38, 28))
-        for path in markup.backdrop_images():
-            def paint(cr, w, h, p=path):
-                markup.paint_background(cr, w, h, dict(markup.NEW_BACKDROP, bg="image", image=p))
-            grid.append(_swatch(paint, os.path.basename(path),
-                                lambda p=path: owner.set_backdrop({"bg": "image", "image": p}), 38, 28))
-        box.append(grid)
-        more = Gtk.Button(label="Choose picture…")
+        self.bg_body.append(grid)
+        pictures = markup.backdrop_images()
+        if pictures:
+            self.bg_body.append(_heading("Pictures"))
+            grid = _grid(4)
+            for path in pictures:
+                def paint(cr, w, h, p=path):
+                    markup.paint_background(cr, w, h, dict(markup.NEW_BACKDROP, bg="image", image=p))
+                grid.append(_swatch(paint, os.path.basename(path),
+                                    lambda p=path: owner.set_backdrop({"bg": "image", "image": p}), 54, 40,
+                                    lambda p=path: self.backdrop and self.backdrop.get("image") == p and
+                                    self.backdrop["bg"] == "image"))
+            self.bg_body.append(grid)
+        more = Gtk.Button(label="Choose background…")
         more.connect("clicked", lambda *_: owner.choose_file(
             "Choose a background", lambda p: owner.set_backdrop({"bg": "image", "image": p}),
             (markup.backdrop_folders() + ["/usr/share/backgrounds"])[0]))
-        box.append(more)
-        self.backdrop_more = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.pad = _slider("Margin", lambda v: self.loading or owner.set_backdrop({"pad": v / 400}), 0, 100)
-        self.radius = _slider("Picture corners", lambda v: self.loading or owner.set_backdrop({"radius": v / 1000}), 0, 80)
-        self.shadow = _slider("Shadow", lambda v: self.loading or owner.set_backdrop({"shadow": v}), 0, 90)
-        row = Gtk.Box(spacing=8)
-        row.append(Gtk.Label(label="Shape", xalign=0, hexpand=True))
+        self.bg_body.append(more)
+        self.bg_corner = _slider("Background corner", lambda v: self.loading or owner.set_backdrop(
+            {"bg_radius": v / 1000}), 0, 80)
+        self.radius = _slider("Picture corner", lambda v: self.loading or owner.set_backdrop({"radius": v / 1000}), 0, 80)
+        self.shadow_size = _slider("Shadow", lambda v: self.loading or owner.set_backdrop({"shadow": v}), 0, 90)
+        self.margin = _slider("Margins (all sides)", lambda v: self.loading or owner.set_backdrop({"margin": v / 400}),
+                              0, 100)
+        for w in (self.bg_corner, self.radius, self.shadow_size, self.margin):
+            self.bg_body.append(w)
+        self.bg_body.append(_heading("Picture position"))
+        align = Gtk.Grid(row_spacing=2, column_spacing=2, halign=Gtk.Align.START)
+        for i, (ax, ay) in enumerate(markup.ALIGNS):
+            b = Gtk.Button(label=("◤", "▲", "◥", "◀", "●", "▶", "◣", "▼", "◢")[i], tooltip_text="Align here"
+                           if i != 4 else "Centre")
+            b.add_css_class("lumi-align")
+            b.set_focus_on_click(False)
+            b.connect("clicked", lambda _b, a=(ax, ay): owner.set_backdrop({"align": a}))
+            align.attach(b, i % 3, i // 3, 1, 1)
+        row = Gtk.Box(spacing=12)
+        row.append(align)
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER, hexpand=True)
+        side.append(Gtk.Label(label="Shape", xalign=0))
         self.ratio = Gtk.DropDown.new_from_strings([r[0] for r in markup.RATIOS])
         self.ratio.connect("notify::selected", lambda *_: self.loading or owner.set_backdrop(
             {"ratio": markup.RATIOS[self.ratio.get_selected()][0]}))
-        row.append(self.ratio)
-        for w in (self.pad, self.radius, self.shadow, row):
-            self.backdrop_more.append(w)
-        box.append(self.backdrop_more)
+        side.append(self.ratio)
+        row.append(side)
+        self.bg_body.append(row)
+        hint = Gtk.Label(label="Drag the edges, or the picture, on the image.", xalign=0, wrap=True, max_width_chars=1, hexpand=True)
+        hint.add_css_class("dim-label")
+        self.bg_body.append(hint)
+        box.append(self.bg_body)
         self.backdrop_section = section("Background", box)
         self.append(self.backdrop_section)
 
         # ---- layers, the top one first
         self.layer_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=8)
         self.append(section("Layers", self.layer_list))
+
+    def _swatch_to(self, grid, ident, tip, changes, chosen, w, h):
+        def paint(cr, w, h, k=ident):
+            markup.paint_background(cr, w, h, dict(markup.NEW_BACKDROP, bg=k))
+        b = _swatch(paint, tip, lambda: self.owner.set_backdrop(changes), w, h,
+                    lambda: bool(self.backdrop) and chosen(self.backdrop))
+        grid.append(b)
+        self.swatches.append(b)
+
+    def _paint_gear(self, cr, w, h):
+        colour = (self.backdrop or {}).get("color", "#5e5ce6") if (self.backdrop or {}).get("bg") == "color" else "#0a84ff"
+        cr.set_source_rgb(*markup.rgb(colour))
+        cr.paint()
+        cr.set_source_rgb(1, 1, 1)
+        cr.arc(w / 2, h / 2, 7, 0, 6.2832)
+        cr.set_line_width(3)
+        cr.stroke()
+        for i in range(8):
+            cr.save()
+            cr.translate(w / 2, h / 2)
+            cr.rotate(i * 0.7854)
+            cr.rectangle(-1.5, -10, 3, 4)
+            cr.fill()
+            cr.restore()
+
+    @staticmethod
+    def _paint_checker(cr, w, h):
+        for i in range(0, int(w) + 8, 8):
+            for j in range(0, int(h) + 8, 8):
+                v = 0.62 if (i // 8 + j // 8) % 2 else 0.84
+                cr.set_source_rgb(v, v, v)
+                cr.rectangle(i, j, 8, 8)
+                cr.fill()
+
+    def _pick_background_colour(self):
+        dialog = Gtk.ColorDialog(with_alpha=False)
+
+        def chosen(d, result):
+            try:
+                c = d.choose_rgba_finish(result)
+            except GLib.Error:
+                return
+            self.owner.set_backdrop({"bg": "color", "color": "#%02x%02x%02x" % tuple(
+                round(v * 255) for v in (c.red, c.green, c.blue))})
+        dialog.choose_rgba(self.owner, None, None, chosen)
 
     def _add_sticker_file(self, path):
         image = Gtk.Image.new_from_file(path)
@@ -168,11 +317,14 @@ class MarkPanel(Gtk.Box):
         self.loading = True
         layer = layers[selected] if selected is not None and selected < len(layers) else None
         kind = layer["kind"] if layer else tool
+        shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")
         self.style_section.set_visible(kind in COLOURED or kind in ("blur", "sticker"))
         self.colours.set_visible(kind in COLOURED)
         self.custom.set_visible(kind in COLOURED)
-        self.thickness.set_visible(kind in markup.STROKES + markup.ENDS + ("rect", "ellipse"))
-        self.fill.set_visible(kind in ("rect", "ellipse", "text"))
+        self.text_box.set_visible(kind == "text")
+        self.thickness.set_visible(kind in shapes)
+        self.corners.set_visible(kind == "rect")
+        self.fill.set_visible(kind in ("rect", "ellipse"))
         self.strength.set_visible(kind == "blur")
         self.size.set_visible(kind in SIZES)
 
@@ -182,7 +334,16 @@ class MarkPanel(Gtk.Box):
         if layer and layer["kind"] == "highlight":
             width /= 4
         self.thickness.scale.set_value(width / 0.0004)
+        self.corners.scale.set_value(value("round", 0.08) * 200)
         self.fill.set_active(bool(value("fill", False)))
+        self.box_fill.set_active(bool(value("fill", False)))
+        self.shadow.set_active(bool(value("shadow", True)))
+        self.outline.set_active(bool(value("outline", False)))
+        self.bold.set_active(bool(value("bold", True)))
+        self.italic.set_active(bool(value("italic", False)))
+        self.aligns[int(value("align", 1))].set_active(True)
+        self.font.set_font_desc(__import__("gi").repository.Pango.FontDescription.from_string(
+            value("font", "Sans")))
         colour = Gdk.RGBA()
         colour.parse(value("color", markup.PALETTE[0]))
         self.custom.set_rgba(colour)
@@ -193,15 +354,27 @@ class MarkPanel(Gtk.Box):
             self.size.scale.set_value((layer["size"] if layer else style.get(key, default)) / step)
         self.sticker_section.set_visible(tool == "sticker" or kind == "sticker")
         self.backdrop_section.set_visible(tool == "background")
-        self.backdrop_more.set_visible(bool(backdrop))
+        self.backdrop = backdrop
+        self.bg_switch.set_active(bool(backdrop))
+        self.bg_body.set_sensitive(bool(backdrop))
         if backdrop:
-            self.pad.scale.set_value(backdrop["pad"] * 400)
+            self.bg_corner.scale.set_value(backdrop.get("bg_radius", 0) * 1000)
             self.radius.scale.set_value(backdrop["radius"] * 1000)
-            self.shadow.scale.set_value(backdrop["shadow"])
-            self.ratio.set_selected([r[0] for r in markup.RATIOS].index(backdrop["ratio"]))
+            self.shadow_size.scale.set_value(backdrop["shadow"])
+            self.margin.scale.set_value(min(100, (backdrop["l"] + backdrop["r"] + backdrop["t"] + backdrop["b"]) / 4 * 400))
+        child = self.bg_body.get_first_child()
+        while child:                                      # redraw every swatch: the ring moves
+            grid = child
+            if isinstance(grid, Gtk.FlowBox):
+                item = grid.get_first_child()
+                while item:
+                    button = item.get_child()
+                    if hasattr(button, "area"):
+                        button.area.queue_draw()
+                    item = item.get_next_sibling()
+            child = child.get_next_sibling()
         self._fill_layers(layers, selected)
         self.loading = False
-
     def _fill_layers(self, layers, selected):
         child = self.layer_list.get_first_child()
         while child:

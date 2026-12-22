@@ -41,8 +41,12 @@ CSS = b"""
 .lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
 .lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
 .lumi-grip { min-width: 7px; }
-.lumi-tools { padding: 6px 4px; border-right: 1px solid alpha(currentColor, 0.10); }
-.lumi-tools button { min-width: 32px; min-height: 32px; padding: 0; border-radius: 9px; }
+.lumi-tools { padding: 8px 7px; border-right: 1px solid alpha(currentColor, 0.10); }
+.lumi-tools button { min-width: 42px; min-height: 42px; padding: 0; margin: 0; border-radius: 12px; }
+.lumi-side .lumi-subtitle { font-weight: 700; opacity: 0.8; }
+.lumi-side .lumi-align { min-width: 0; min-height: 0; padding: 2px 6px; font-size: 0.8em; }
+.lumi-side .lumi-bold label { font-weight: 800; }
+.lumi-side .lumi-italic label { font-style: italic; }
 .lumi-tools button:checked { background: @theme_selected_bg_color; color: white; }
 .lumi-side flowboxchild { padding: 0; min-height: 0; }
 .lumi-side .lumi-swatch, .lumi-side .lumi-emoji, .lumi-side .lumi-small { min-width: 0; min-height: 0; padding: 2px; }
@@ -75,6 +79,9 @@ class Item(GObject.Object):
         self.texture = None
 
 
+TEXT_STYLE = ("font", "bold", "italic", "align", "shadow", "outline", "fill")
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app, loader):
         super().__init__(application=app, title="Lumi", default_width=1000, default_height=700)
@@ -92,6 +99,7 @@ class Window(Gtk.ApplicationWindow):
         self.discard = False
         self.show_mark = False
         self.style = {}                  # colour, sizes and the sticker for new drawings
+        self.last_backdrop = None
         self.tool = "pen"
         self.undone, self.redone = {}, {}      # path -> drawings as they were
         self._last_change = (None, 0.0)
@@ -130,6 +138,7 @@ class Window(Gtk.ApplicationWindow):
         self.view.connect("crop-changed", self._crop_dragged)
         self.view.connect("moved", self._view_moved)
         self.view.connect("drawn", self._drawn)
+        self.view.connect("backdrop-changed", self._backdrop_dragged)
         self.view.connect("picked", lambda *_: self._sync_panel())
         self.view.connect("text-wanted", self._ask_text)
         self.view.style = self.style
@@ -442,21 +451,21 @@ class Window(Gtk.ApplicationWindow):
         if self.view.picture and not self.cropping:
             self.view.set_markup(e["layers"], e["backdrop"])
 
-    def _remember(self, what):
+    def _remember(self, what, sticky=False):
         """Before a change to the drawings; quick repeats of the same slider count as one step."""
         path = self.current()
         e = self._edit()
         now = time.monotonic()
         key, at = self._last_change
-        if not (what and key == (path, what) and now - at < 1.0):
+        if not (what and key == (path, what) and (sticky or now - at < 1.0)):
             self.undone.setdefault(path, []).append((e["layers"], e["backdrop"]))
             del self.undone[path][:-100]
             self.redone.pop(path, None)
         self._last_change = ((path, what), now)
         return e
 
-    def _put_layers(self, layers, what=None):
-        e = self._remember(what)
+    def _put_layers(self, layers, what=None, sticky=False):
+        e = self._remember(what, sticky)
         e["layers"] = tuple(layers)
         self._show_markup()
         self._sync()
@@ -489,7 +498,8 @@ class Window(Gtk.ApplicationWindow):
         name = {"text_size": "size", "number_size": "size", "sticker_size": "size"}.get(key, key)
         if name == "width" and layer["kind"] == "highlight":
             value *= 4
-        if name not in layer and not (name == "fill" and layer["kind"] == "text"):
+        if name not in layer and not (layer["kind"] == "text" and name in TEXT_STYLE) and \
+                not (layer["kind"] == "rect" and name == "round"):
             return
         if layer.get(name) != value:
             layers = list(self.view.layers)
@@ -507,15 +517,28 @@ class Window(Gtk.ApplicationWindow):
             self.pick_tool("sticker")
 
     def set_backdrop(self, changes):
-        if not self._editable():
+        """None switches the background off, {} on again (as it was), else the changes are applied."""
+        if not self._editable() or not self.view.picture:
             return
         old = self.edits.get(self.current(), edit.NEUTRAL)["backdrop"]
-        new = None if changes is None else dict(old or markup.NEW_BACKDROP, **changes)
+        if changes is None:
+            new = None
+            self.last_backdrop = old or self.last_backdrop
+        else:
+            base = old or self.last_backdrop or markup.NEW_BACKDROP
+            new = markup.restyle(base, self.view.picture.width, self.view.picture.height, changes)
         if new != old:
-            e = self._remember("backdrop" + "".join(changes or ()))
+            e = self._remember("backdrop" + "".join(map(str, changes or ())))
             e["backdrop"] = new
             self._show_markup()
             self._sync()
+
+    def _backdrop_dragged(self, view):
+        e = self._remember(None)
+        e["backdrop"] = view.backdrop
+        self.last_backdrop = view.backdrop
+        self._show_markup()
+        self._sync()
 
     def layer_select(self, i):
         self.pick_tool("select")
@@ -560,41 +583,78 @@ class Window(Gtk.ApplicationWindow):
         self._step(self.redone, self.undone)
 
     def _ask_text(self, _view, fx, fy, index):
-        layer = self.view.layers[index] if index >= 0 else None
-        entry = Gtk.Entry(text=layer["text"] if layer else "", placeholder_text="Type, then press Enter",
-                          width_chars=24)
-        pop = Gtk.Popover(child=entry)
+        """Type text right on the picture: the layer is made first and follows every key."""
+        path = self.current()
+        layers = list(self.view.layers)
+        if index < 0:
+            st = self.style
+            layers.append({"kind": "text", "pts": ((fx, fy),), "text": "", "color": st.get("color", markup.PALETTE[0]),
+                           "size": st.get("text_size", 0.05), "font": st.get("font", "Sans"),
+                           "bold": st.get("bold", True), "italic": st.get("italic", False),
+                           "align": st.get("align", 1), "shadow": st.get("shadow", True),
+                           "outline": st.get("outline", False), "fill": st.get("fill", False)})
+            index = len(layers) - 1
+            self._put_layers(layers, "text", True)
+        self.view.selected = index
+        self.view.editing = True
+        self.view._redraw()
+        self._sync_panel()
+        text = Gtk.TextView(wrap_mode=Gtk.WrapMode.NONE, accepts_tab=False, top_margin=4, bottom_margin=4,
+                            left_margin=6, right_margin=6)
+        text.get_buffer().set_text(self.view.layers[index]["text"])
+        text.set_size_request(220, -1)
+        pop = Gtk.Popover(child=text, autohide=True, position=Gtk.PositionType.BOTTOM)
         pop.set_parent(self.view)
         px, py, pw, ph = self.view._picture_box()
+        x0, y0, x1, y1 = markup.box(self.view.layers[index], self.view.picture.width, self.view.picture.height)
+        k = pw / self.view.picture.width
         spot = Gdk.Rectangle()
-        spot.x, spot.y, spot.width, spot.height = int(px + fx * pw), int(py + fy * ph), 1, 1
+        spot.x, spot.y = int(px + (x0 + x1) / 2 * k), int(py + y1 * k) + 4
+        spot.width, spot.height = 1, 1
         pop.set_pointing_to(spot)
-        path = self.current()
+        state = {"index": index}
 
-        def done(*_):
-            text = entry.get_text().strip()
-            pop.popdown()
-            if path != self.current():
-                return
+        def changed(buffer):
             layers = list(self.view.layers)
-            if layer is not None and index < len(layers):
-                if text:
-                    layers[index] = dict(layers[index], text=text)
-                else:
-                    del layers[index]
+            if path == self.current() and state["index"] < len(layers):
+                layers[state["index"]] = dict(layers[state["index"]], text=buffer.get_text(
+                    buffer.get_start_iter(), buffer.get_end_iter(), False))
+                self._put_layers(layers, "text", True)
+                self.view.editing = True
+        text.get_buffer().connect("changed", changed)
+
+        def finish(*_):
+            if not pop.get_visible():
+                return
+            pop.popdown()
+        keys = Gtk.EventControllerKey()
+
+        def key(_c, keyval, _code, mods):
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not mods & Gdk.ModifierType.SHIFT_MASK:
+                finish()
+                return True
+            return False
+        keys.connect("key-pressed", key)
+        text.add_controller(keys)
+
+        def closed(p):
+            self.view.editing = False
+            self._last_change = (None, 0.0)
+            layers = list(self.view.layers)
+            if path == self.current() and state["index"] < len(layers) and not layers[state["index"]]["text"].strip():
+                del layers[state["index"]]                      # nothing typed: no layer
                 self.view.selected = None
-                self._put_layers(layers)
-            elif text:
-                layers.append({"kind": "text", "pts": ((fx, fy),), "text": text,
-                               "color": self.style.get("color", markup.PALETTE[0]),
-                               "size": self.style.get("text_size", 0.05), "fill": self.style.get("fill", False)})
-                self._put_layers(layers)
-                self.pick_tool("select")
-                self.view.select(len(layers) - 1)
-        entry.connect("activate", done)
-        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+                self._put_layers(layers, "text", True)
+                self._last_change = (None, 0.0)
+            if path == self.current() and state["index"] < len(self.view.layers):
+                self.pick_tool("select")                       # so its font, size and style can be changed
+                self.view.select(state["index"])
+            self.view._redraw()
+            self._sync_panel()
+            GLib.idle_add(p.unparent)
+        pop.connect("closed", closed)
         self.text_popover = pop
-        GLib.idle_add(lambda: (pop.popup(), entry.grab_focus()) and False)
+        GLib.idle_add(lambda: (pop.popup(), text.grab_focus()) and False)
 
     def choose_file(self, title, done, folder=None):
         dialog = Gtk.FileDialog(title=title)
