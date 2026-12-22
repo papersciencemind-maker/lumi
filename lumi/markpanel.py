@@ -4,6 +4,7 @@ import os
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from . import gradient as gradients, markup
+from .colorwell import ColorWell
 from .panel_parts import section
 
 SIZES = {"text": ("text_size", 0.035, 0.0025), "number": ("number_size", 0.05, 0.0025),
@@ -139,15 +140,24 @@ class MarkPanel(Gtk.Box):
             self.aligns.append(b)
             row.append(b)
         self.text_box.append(row)
-        row = Gtk.Box(spacing=12)
-        self.shadow = Gtk.CheckButton(label="Shadow")
-        self.shadow.connect("toggled", lambda b: self.loading or owner.set_style("shadow", b.get_active()))
+        grid = Gtk.Grid(row_spacing=6, column_spacing=10, margin_top=2)
+        self.text_colour = ColorWell(lambda c, a: owner.set_style("text_color", c), tip="Text colour")
+        grid.attach(Gtk.Label(label="Text", xalign=0, hexpand=True), 0, 0, 1, 1)
+        grid.attach(self.text_colour, 1, 0, 1, 1)
+        self.box_fill = Gtk.CheckButton(label="Box behind the text")
+        self.box_fill.connect("toggled", lambda b: self.loading or owner.set_style("box", b.get_active()))
+        self.box_colour = ColorWell(lambda c, a: owner.set_style("box_color", c), tip="Box colour")
+        grid.attach(self.box_fill, 0, 1, 1, 1)
+        grid.attach(self.box_colour, 1, 1, 1, 1)
         self.outline = Gtk.CheckButton(label="Border")
         self.outline.connect("toggled", lambda b: self.loading or owner.set_style("outline", b.get_active()))
-        self.box_fill = Gtk.CheckButton(label="Box")
-        self.box_fill.connect("toggled", lambda b: self.loading or owner.set_style("fill", b.get_active()))
-        for w in (self.shadow, self.outline, self.box_fill):
-            row.append(w)
+        self.border_colour = ColorWell(lambda c, a: owner.set_style("outline_color", c), tip="Border colour")
+        grid.attach(self.outline, 0, 2, 1, 1)
+        grid.attach(self.border_colour, 1, 2, 1, 1)
+        self.shadow = Gtk.CheckButton(label="Shadow")
+        self.shadow.connect("toggled", lambda b: self.loading or owner.set_style("shadow", b.get_active()))
+        grid.attach(self.shadow, 0, 3, 2, 1)
+        row = grid
         self.text_box.append(row)
         self.style_box.append(self.text_box)
 
@@ -166,11 +176,13 @@ class MarkPanel(Gtk.Box):
         self.corners = _slider("Corners  (sharp ↔ round)", lambda v: self.loading or owner.set_style("round", v / 200.0),
                                0, 100)
         self.opacity = _slider("Opacity", lambda v: self.loading or owner.set_style("opacity", v / 100.0), 10, 100)
+        self.clip = Gtk.CheckButton(label="Only show inside the picture")
+        self.clip.connect("toggled", lambda b: self.loading or owner.set_style("clip", b.get_active()))
         self.size = _slider("Size", self._size_changed)
         self.strength = _slider("Blur strength", self._strength_changed)
         self._build_shape_box(owner)
         for w in (self.opacity, self.thickness, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
-                  self.shape_box):
+                  self.shape_box, self.clip):
             self.style_box.append(w)
         self.style_section = section("Style", self.style_box)
         self.append(self.style_section)
@@ -395,18 +407,27 @@ class MarkPanel(Gtk.Box):
         self.stickers.append(b)
 
     def _build_shape_box(self, owner):
-        """Fill (solid or a gradient with any number of colours) and outline, each with its own colour."""
+        """Outline (own colour, drawn inside / on / outside the edge) and fill (a colour or a gradient)."""
         self.current_colour = markup.PALETTE[0]
-        self.shape_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        row = Gtk.Box(spacing=16)
+        self.shape_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        grid = Gtk.Grid(row_spacing=6, column_spacing=10)
+        self.stroke_check = Gtk.CheckButton(label="Outline")
+        self.stroke_check.connect("toggled", lambda b: self.loading or owner.set_style("stroke", b.get_active()))
+        self.stroke_well = ColorWell(lambda c, a: owner.set_style("color", c), tip="Outline colour")
+        grid.attach(self.stroke_check, 0, 0, 1, 1)
+        grid.attach(self.stroke_well, 1, 0, 1, 1)
+        self.stroke_align = Gtk.DropDown.new_from_strings(["Inside", "Centre", "Outside"])
+        self.stroke_align.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
+            "stroke_align", ("inside", "center", "outside")[d.get_selected()]))
+        grid.attach(Gtk.Label(label="Outline sits", xalign=0, hexpand=True), 0, 1, 1, 1)
+        grid.attach(self.stroke_align, 1, 1, 1, 1)
         self.fill_check = Gtk.CheckButton(label="Fill")
         self.fill_check.connect("toggled", lambda b: self.loading or owner.set_styles(
             {"fill": b.get_active(), "stroke": self.stroke_check.get_active()}))
-        self.stroke_check = Gtk.CheckButton(label="Outline")
-        self.stroke_check.connect("toggled", lambda b: self.loading or owner.set_style("stroke", b.get_active()))
-        row.append(self.fill_check)
-        row.append(self.stroke_check)
-        self.shape_box.append(row)
+        self.fill_well = ColorWell(lambda c, a: owner.set_style("fill_color", c), tip="Fill colour")
+        grid.attach(self.fill_check, 0, 2, 1, 1)
+        grid.attach(self.fill_well, 1, 2, 1, 1)
+        self.shape_box.append(grid)
         self.fill_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         row = Gtk.Box(spacing=8)
         row.append(Gtk.Label(label="Fill with", xalign=0, hexpand=True))
@@ -417,27 +438,19 @@ class MarkPanel(Gtk.Box):
         self.same_colour = Gtk.CheckButton(label="Same colour as the outline", active=True)
         self.same_colour.connect("toggled", self._same_colour_changed)
         self.fill_box.append(self.same_colour)
-        self.fill_palette = _grid()
-        for colour in markup.PALETTE:
-            def paint(cr, w, h, c=colour):
-                cr.set_source_rgb(*markup.rgb(c))
-                cr.paint()
-            self.fill_palette.append(_swatch(paint, colour, lambda c=colour: owner.set_style("fill_color", c), 24, 24))
-        self.fill_box.append(self.fill_palette)
+        self.fill_palette = Gtk.Box()                        # kept for older code: the fill colour well does the job
         # the gradient
         self.grad_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.bar = gradients.GradientBar(lambda g: self.loading or owner.set_style("gradient", g),
                                          lambda i: self._load_stop())
         self.grad_box.append(self.bar)
-        hint = Gtk.Label(label="Double-click the bar to add a colour, right-click a handle to remove it.", xalign=0,
-                         wrap=True, max_width_chars=1, hexpand=True)
-        hint.add_css_class("dim-label")
-        self.grad_box.append(hint)
         row = Gtk.Box(spacing=8)
-        row.append(Gtk.Label(label="This colour (with opacity)", xalign=0, hexpand=True))
-        self.stop_colour = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=True))
-        self.stop_colour.connect("notify::rgba", self._stop_colour_changed)
-        row.append(self.stop_colour)
+        row.append(Gtk.Label(label="This colour", xalign=0, hexpand=True))
+        self.stop_well = ColorWell(self._stop_colour_changed, with_alpha=True, tip="Colour of the chosen handle")
+        row.append(self.stop_well)
+        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add a colour")
+        add.connect("clicked", lambda *_: self.bar.add())
+        row.append(add)
         remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="Remove this colour")
         remove.connect("clicked", lambda *_: self.bar.remove())
         row.append(remove)
@@ -447,8 +460,22 @@ class MarkPanel(Gtk.Box):
                              lambda v: "%d°" % round(v))
         self.grad_box.append(self.stop_pos)
         self.grad_box.append(self.angle)
+        presets = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=6, max_children_per_line=6,
+                              homogeneous=True, column_spacing=2, row_spacing=2)
+        for name, stops in gradients.PRESETS:
+            def paint(cr, w, h, st=stops):
+                markup_stops = [(p, c, a) for p, c, a in st]
+                cr.set_source(markup.gradient_pattern(markup_stops, 0, 0, w, 0))
+                cr.paint()
+            presets.append(_swatch(paint, name, lambda st=stops: self._preset(st), 34, 22))
+        self.grad_box.append(Gtk.Label(label="Presets", xalign=0))
+        self.grad_box.append(presets)
         self.fill_box.append(self.grad_box)
         self.shape_box.append(self.fill_box)
+
+    def _preset(self, stops):
+        g = {"angle": self.bar.angle, "stops": tuple(stops)}
+        self.owner.set_style("gradient", g)
 
     def _fill_kind_changed(self, dropdown, _p):
         if self.loading:
@@ -465,18 +492,13 @@ class MarkPanel(Gtk.Box):
     def _load_stop(self):
         was, self.loading = self.loading, True
         pos, colour, alpha = self.bar.stops[self.bar.index]
-        c = Gdk.RGBA()
-        c.parse(colour)
-        c.alpha = alpha
-        self.stop_colour.set_rgba(c)
+        self.stop_well.set_color(colour, alpha)
         self.stop_pos.scale.set_value(pos * 100)
         self.loading = was
 
-    def _stop_colour_changed(self, button, _p):
+    def _stop_colour_changed(self, colour, alpha):
         if not self.loading:
-            c = button.get_rgba()
-            self.bar.edit(colour="#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue)),
-                          alpha=round(c.alpha, 3))
+            self.bar.edit(colour=colour, alpha=round(alpha, 3))
 
     def _angle_changed(self, value):
         g = self.bar.value()
@@ -500,8 +522,7 @@ class MarkPanel(Gtk.Box):
         kind = layer["kind"] if layer else tool
         shapes = markup.STROKES + markup.ENDS + ("rect", "ellipse")
         self.style_section.set_visible(kind in COLOURED or kind in ("blur", "sticker"))
-        self.colours.set_visible(kind in COLOURED)
-        self.custom.set_visible(kind in COLOURED)
+        self.colours.set_visible(kind in COLOURED and kind not in ("rect", "ellipse", "text"))
         self.text_box.set_visible(kind == "text")
         self.thickness.set_visible(kind in shapes)
         lined = kind in ("pen", "line", "arrow", "rect", "ellipse")
@@ -514,6 +535,7 @@ class MarkPanel(Gtk.Box):
         self.strength.set_visible(kind in ("blur", "mosaic"))
         self.strength.name_label.set_text("Block size" if kind == "mosaic" else "Blur strength")
         self.opacity.set_visible(kind in COLOURED or kind == "sticker")
+        self.clip.set_visible(kind in COLOURED or kind == "sticker")
         self.size.set_visible(kind in SIZES)
 
         def value(key, default, name=None):
@@ -537,13 +559,23 @@ class MarkPanel(Gtk.Box):
         same = not value("fill_color", None)
         self.same_colour.set_active(same)
         self.same_colour.set_visible(not grad)
-        self.fill_palette.set_visible(not grad and not same)
+        self.fill_well.set_visible(not grad and not same)
+        self.stroke_well.set_color(value("color", markup.PALETTE[0]))
+        self.fill_well.set_color(value("fill_color", None) or value("color", markup.PALETTE[0]))
+        self.stroke_align.set_selected(("inside", "center", "outside").index(
+            layer.get("stroke_align", "center") if layer else style.get("stroke_align", "inside")))
+        tcolour = value("color", markup.PALETTE[0], "text_color")
+        self.text_colour.set_color(tcolour)
+        light = markup.is_light(tcolour)
+        self.box_colour.set_color(value("box_color", None) or ("#1c1c1e" if light else "#ffffff"))
+        self.border_colour.set_color(value("outline_color", None) or ("#000000" if light else "#ffffff"))
+        self.clip.set_active(bool(value("clip", False)))
         self.grad_box.set_visible(bool(grad))
         if grad:
             self.bar.load(grad)
             self._load_stop()
             self.angle.scale.set_value(grad.get("angle", 0))
-        self.box_fill.set_active(bool(value("fill", False)))
+        self.box_fill.set_active(bool(value("fill", False, "box")))
         self.shadow.set_active(bool(value("shadow", True)))
         self.outline.set_active(bool(value("outline", False)))
         self.bold.set_active(bool(value("bold", True)))
@@ -591,6 +623,21 @@ class MarkPanel(Gtk.Box):
             child = child.get_next_sibling()
         self._fill_layers(layers, selected)
         self.loading = False
+    def _rename(self, i, label):
+        pop = Gtk.Popover()
+        entry = Gtk.Entry(text=label.get_text(), width_chars=18, placeholder_text="Layer name")
+        pop.set_child(entry)
+        pop.set_parent(label)
+
+        def done(*_):
+            name = entry.get_text()
+            pop.popdown()
+            self.owner.layer_rename(i, name)
+        entry.connect("activate", done)
+        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        pop.popup()
+        entry.grab_focus()
+
     def _fill_layers(self, layers, selected):
         child = self.layer_list.get_first_child()
         while child:
@@ -617,6 +664,7 @@ class MarkPanel(Gtk.Box):
                 name = f"Number {layer['number']}"
             elif layer.get("emoji"):
                 name = "Sticker " + layer["emoji"]
+            name = layer.get("name") or name
             row = Gtk.Box(spacing=2)
             row.add_css_class("lumi-layer")
             if i in self.picks:
@@ -628,8 +676,22 @@ class MarkPanel(Gtk.Box):
             click.connect("pressed", lambda g, n, x, y, i=i: self.owner.layer_select(i, bool(
                 g.get_current_event_state() & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK))))
             label.add_controller(click)
+            if layer.get("locked"):
+                label.add_css_class("dim-label")
+            label.set_tooltip_text("Double-click to rename")
+            rename = Gtk.GestureClick()
+            rename.connect("pressed", lambda g, n, x, y, i=i, lab=label: n == 2 and self._rename(i, lab))
+            label.add_controller(rename)
             row.append(eye)
             row.append(label)
+            lock = Gtk.ToggleButton(icon_name="changes-prevent-symbolic" if layer.get("locked") else
+                                    "changes-allow-symbolic", active=bool(layer.get("locked")),
+                                    tooltip_text="Locked: can't be picked or dragged on the picture")
+            lock.add_css_class("flat")
+            lock.add_css_class("lumi-small")
+            lock.set_focus_on_click(False)
+            lock.connect("toggled", lambda b, i=i: self.owner.layer_locked(i, b.get_active()))
+            row.append(lock)
             row.append(button("go-up-symbolic", "Bring forward", lambda i=i: self.owner.layer_move(i, 1),
                               i < len(layers) - 1))
             row.append(button("go-down-symbolic", "Send back", lambda i=i: self.owner.layer_move(i, -1), i > 0))

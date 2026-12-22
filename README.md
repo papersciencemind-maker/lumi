@@ -39,6 +39,12 @@ Rectangles and circles can have a fill (one colour or a gradient with any number
 opacity, at any angle) and an outline with its own colour. Shift + click, or Shift + drag a frame, or Ctrl+A chooses
 several layers: they move together and can be aligned to each other or spread evenly.
 
+Outlines sit inside, on or outside the edge (inside by default, so a shape snapped to the picture edge stays in it).
+Fill, outline, text, text box and text border each have a colour button (palette, recent colours, hex box, any colour);
+gradient colours also have opacity, plus presets. "Only show inside the picture" keeps a layer off the background.
+Layers can be locked (they can't be picked or dragged on the picture) and renamed (double-click the name).
+Text is typed right on the picture, with a caret and input methods (Enter finishes, Shift+Enter is a new line).
+
 **Background** (same set as GlassDeck's snip editor, plus your own pictures and folders): colours, plain, any colour,
 transparent; size and shape of the background, margins, picture position, rounded corners, shadow, title and
 caption. Drag the edges of the background on the image, or drag the picture inside it. The panel can be folded

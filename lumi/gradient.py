@@ -24,6 +24,17 @@ def colour_at(stops, pos):
     return ordered[-1][1], ordered[-1][2]
 
 
+PRESETS = (
+    ("Sunset", ((0.0, "#ff9500", 1.0), (0.5, "#ff2d55", 1.0), (1.0, "#bf5af2", 1.0))),
+    ("Ocean", ((0.0, "#00c7be", 1.0), (1.0, "#0a84ff", 1.0))),
+    ("Gold", ((0.0, "#ffe259", 1.0), (1.0, "#ffa751", 1.0))),
+    ("Rainbow", ((0.0, "#ff3b30", 1.0), (0.25, "#ffcc00", 1.0), (0.5, "#34c759", 1.0), (0.75, "#0a84ff", 1.0),
+                 (1.0, "#bf5af2", 1.0))),
+    ("Shade", ((0.0, "#000000", 0.75), (1.0, "#000000", 0.0))),
+    ("Glass", ((0.0, "#ffffff", 0.55), (1.0, "#ffffff", 0.08))),
+)
+
+
 class GradientBar(Gtk.DrawingArea):
     def __init__(self, changed, picked):
         super().__init__(content_width=240, content_height=46, hexpand=True)
@@ -59,6 +70,19 @@ class GradientBar(Gtk.DrawingArea):
         self.queue_draw()
         self.changed(self.value())
 
+    def add(self):
+        """A new colour in the middle of the widest gap."""
+        ordered = sorted(self.stops, key=lambda t: t[0])
+        edges = [(0.0,)] + [(t[0],) for t in ordered] + [(1.0,)]
+        gap = max(zip(edges, edges[1:]), key=lambda p: p[1][0] - p[0][0])
+        pos = (gap[0][0] + gap[1][0]) / 2
+        colour, alpha = colour_at(self.stops, pos)
+        self.stops.append((round(pos, 3), colour, alpha))
+        self.index = len(self.stops) - 1
+        self.queue_draw()
+        self.picked(self.index)
+        self.changed(self.value())
+
     def remove(self):
         if len(self.stops) > 2:
             del self.stops[self.index]
@@ -80,9 +104,7 @@ class GradientBar(Gtk.DrawingArea):
                 cr.set_source_rgb(v, v, v)
                 cr.rectangle(i, 2 + j, 8, 8)
                 cr.fill()
-        pattern = cairo.LinearGradient(x0, 0, x1, 0)
-        for pos, colour, alpha in sorted(self.stops, key=lambda t: t[0]):
-            pattern.add_color_stop_rgba(pos, *markup.rgb(colour), alpha)
+        pattern = markup.gradient_pattern(self.stops, x0, 0, x1, 0)
         cr.set_source(pattern)
         cr.rectangle(0, 0, w, h)
         cr.fill()

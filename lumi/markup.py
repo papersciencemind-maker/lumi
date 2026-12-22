@@ -174,7 +174,7 @@ def _text_layout(cr, text, size, family="Sans", bold=True, italic=False, align=1
     return layout
 
 
-def _frame(layer, width, height):
+def _frame(layer, width, height, text=None):
     """The frame of a text layer as (x0, y0, x1, y1, padding, layout), all in picture pixels."""
     long_side = max(width, height)
     (ax, ay), (bx, by) = layer["pts"]
@@ -183,10 +183,33 @@ def _frame(layer, width, height):
     size = layer["size"] * long_side
     pad = size * 0.25
     cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
-    layout = _text_layout(cr, layer["text"] or "Text", size, layer.get("font", "Sans"), layer.get("bold", True),
+    layout = _text_layout(cr, (layer["text"] if text is None else text) or "Text", size, layer.get("font", "Sans"),
+                          layer.get("bold", True),
                           layer.get("italic", False), layer.get("align", 1), max(size, x1 - x0 - 2 * pad))
     y1 = max(y1, y0 + layout.get_pixel_size()[1] + 2 * pad)
     return x0, y0, x1, y1, pad, layout
+
+
+def caret_rect(layer, width, height, index, text=None):
+    """Where the typing cursor stands before character `index`: (x, y0, y1) in picture pixels."""
+    text = layer["text"] if text is None else text
+    x0, y0, x1, y1, pad, layout = _frame(layer, width, height, text or " ")
+    if not text:
+        layout.set_text("", -1)
+    strong, _weak = layout.get_cursor_pos(len(text[:index].encode()))
+    return (x0 + pad + strong.x / Pango.SCALE, y0 + pad + strong.y / Pango.SCALE,
+            y0 + pad + (strong.y + strong.height) / Pango.SCALE)
+
+
+def index_at(layer, width, height, px, py):
+    """The character index nearest to picture pixel (px, py) inside a text layer."""
+    x0, y0, x1, y1, pad, layout = _frame(layer, width, height)
+    if not layer["text"]:
+        return 0
+    _inside, byte, trailing = layout.xy_to_index(int((px - x0 - pad) * Pango.SCALE), int((py - y0 - pad) * Pango.SCALE))
+    text = layer["text"]
+    index = len(text.encode()[:byte].decode(errors="ignore"))
+    return min(len(text), index + (1 if trailing else 0))
 
 
 def _extras(backdrop, long_side):
@@ -212,7 +235,12 @@ def box(layer, width, height):
             return x - half, y - half * ih / iw, x + half, y + half * ih / iw
         return x - half, y - half, x + half, y + half
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    grow = layer.get("width", 0) * long_side / 2
+    share = 0.5
+    if kind in ("rect", "ellipse"):                       # an outline inside the shape takes no room outside it
+        share = {"inside": 0.0, "center": 0.5, "outside": 1.0}[layer.get("stroke_align", "center")]
+        if not layer.get("stroke", not layer.get("fill")):
+            share = 0.0
+    grow = layer.get("width", 0) * long_side * share
     return min(xs) - grow, min(ys) - grow, max(xs) + grow, max(ys) + grow
 
 
@@ -227,7 +255,7 @@ def hit(layers, x, y, width, height, near):
     """Index of the topmost visible layer at picture pixel (x, y), or None."""
     for i in range(len(layers) - 1, -1, -1):
         layer = layers[i]
-        if layer.get("hidden"):
+        if layer.get("hidden") or layer.get("locked"):
             continue
         x0, y0, x1, y1 = box(layer, width, height)
         if not (x0 - near <= x <= x1 + near and y0 - near <= y <= y1 + near):
@@ -457,6 +485,31 @@ def _sticker(cr, layer, x0, y0, x1, y1):
     PangoCairo.show_layout(cr, layout)
 
 
+def gradient_pattern(stops, x0, y0, x1, y1):
+    """A linear gradient between the stops (position, colour, opacity). Colour and opacity are mixed separately
+    ("straight"), and many small steps are given to cairo, so a stop that is see-through fades out without a
+    muddy tint, whichever way cairo would mix them itself."""
+    ordered = sorted(stops, key=lambda t: t[0])
+    pattern = cairo.LinearGradient(x0, y0, x1, y1)
+    pattern_steps = []
+    for (p0, c0, a0), (p1, c1, a1) in zip(ordered, ordered[1:]):
+        for k in range(0, 17):
+            t = k / 16.0
+            pattern_steps.append((p0 + (p1 - p0) * t, tuple(u + (v - u) * t for u, v in zip(rgb(c0), rgb(c1))),
+                                  a0 + (a1 - a0) * t))
+    if len(ordered) == 1:
+        pattern_steps = [(0.0, rgb(ordered[0][1]), ordered[0][2]), (1.0, rgb(ordered[0][1]), ordered[0][2])]
+    else:
+        first, last = ordered[0], ordered[-1]
+        if first[0] > 0:                                    # before the first stop and after the last: flat
+            pattern_steps.insert(0, (0.0, rgb(first[1]), first[2]))
+        if last[0] < 1:
+            pattern_steps.append((1.0, rgb(last[1]), last[2]))
+    for pos, colour, alpha in pattern_steps:
+        pattern.add_color_stop_rgba(max(0.0, min(1.0, pos)), *colour, alpha)
+    return pattern
+
+
 def fill_source(layer, x, y, w, h):
     """The paint for the inside of a shape: its fill colour, or a linear gradient with any number of stops
     (each with its own opacity) running at `angle` degrees (0: left to right, 90: top to bottom)."""
@@ -466,10 +519,7 @@ def fill_source(layer, x, y, w, h):
         cx, cy = x + w / 2, y + h / 2
         reach = (abs(w * math.cos(a)) + abs(h * math.sin(a))) / 2
         dx, dy = math.cos(a) * reach, math.sin(a) * reach
-        pattern = cairo.LinearGradient(cx - dx, cy - dy, cx + dx, cy + dy)
-        for pos, colour, alpha in sorted(gradient["stops"], key=lambda t: t[0]):
-            pattern.add_color_stop_rgba(max(0.0, min(1.0, pos)), *rgb(colour), alpha)
-        return pattern
+        return gradient_pattern(gradient["stops"], cx - dx, cy - dy, cx + dx, cy + dy)
     return cairo.SolidPattern(*rgb(layer.get("fill_color") or layer.get("color", "#ff3b30")), 1)
 
 
@@ -535,16 +585,21 @@ def stroke_styled(cr, layer, line):
     cr.set_dash([])
 
 
-def paint_layer(cr, layer, width, height):
-    """Any layer but blur, in picture pixel coordinates."""
+def paint_layer(cr, layer, width, height, corner=0):
+    """Any layer but blur, in picture pixel coordinates. `corner`: the picture's rounded corners (for "clip")."""
     opacity = layer.get("opacity", 1.0)
+    cr.save()
+    if layer.get("clip"):                                  # only inside the picture, never out on the background
+        rounded(cr, 0, 0, width, height, corner)
+        cr.clip()
     if opacity >= 0.999:
         _paint_layer(cr, layer, width, height)
-        return
-    cr.push_group()
-    _paint_layer(cr, layer, width, height)
-    cr.pop_group_to_source()
-    cr.paint_with_alpha(opacity)
+    else:
+        cr.push_group()
+        _paint_layer(cr, layer, width, height)
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(opacity)
+    cr.restore()
 
 
 def _paint_layer(cr, layer, width, height):
@@ -597,7 +652,9 @@ def _paint_layer(cr, layer, width, height):
     elif kind in ("rect", "ellipse"):
         (ax, ay), (bx, by) = pts
         x0, y0, w, h = min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)
-        if w > 0.5 and h > 0.5:
+
+        def shape():
+            cr.new_path()
             if kind == "rect":
                 rounded(cr, x0, y0, w, h, min(w, h) * layer.get("round", 0.08))
             else:
@@ -606,27 +663,48 @@ def _paint_layer(cr, layer, width, height):
                 cr.scale(w / 2, h / 2)
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
+        if w > 0.5 and h > 0.5:
             if layer.get("marker"):
+                shape()
                 cr.fill()
             else:
                 fill = layer.get("fill")
                 if fill:                                            # solid or gradient, then the outline over it
+                    shape()
                     cr.set_source(fill_source(layer, x0, y0, w, h))
-                    cr.fill_preserve()
+                    cr.fill()
                 if layer.get("stroke", not fill):
                     cr.set_source_rgb(r, g, b)
-                    stroke_styled(cr, layer, line)
-                else:
-                    cr.new_path()
+                    align = layer.get("stroke_align", "center")
+                    if align == "center":
+                        shape()
+                        stroke_styled(cr, layer, line)
+                    else:                                           # inside / outside: stroke twice as wide, keep half
+                        cr.save()
+                        shape()
+                        if align == "outside":
+                            cr.rectangle(-1e6, -1e6, 2e6, 2e6)
+                            cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+                        cr.clip()
+                        shape()
+                        cr.set_line_width(line * 2)
+                        stroke_styled(cr, layer, line * 2)
+                        cr.restore()
     elif kind == "text" and layer["text"]:
         size = layer["size"] * long_side
         x0, y0, x1, y1, pad, layout = _frame(layer, width, height)
         x, y = x0 + pad, y0 + pad
-        ink = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
-        if layer.get("fill"):
+        contrast = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
+        if layer.get("fill"):                                 # a box behind the text, with its own colour and border
             rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
+            cr.set_source_rgb(*rgb(layer["box_color"]) if layer.get("box_color") else contrast)
             cr.fill()
-            cr.set_source_rgb(*ink)
+            if layer.get("outline"):
+                rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
+                cr.set_source_rgb(*rgb(layer["outline_color"]) if layer.get("outline_color") else (r, g, b))
+                cr.set_line_width(max(1.0, size * 0.07))
+                cr.stroke()
+            cr.set_source_rgb(r, g, b)
             cr.move_to(x, y)
             PangoCairo.show_layout(cr, layout)
         else:
@@ -639,7 +717,10 @@ def _paint_layer(cr, layer, width, height):
                 cr.move_to(x, y)
                 PangoCairo.layout_path(cr, layout)
                 cr.set_line_width(size * 0.14)
-                cr.set_source_rgba(*((0, 0, 0, 0.9) if is_light(layer["color"]) else (1, 1, 1, 0.95)))
+                if layer.get("outline_color"):
+                    cr.set_source_rgb(*rgb(layer["outline_color"]))
+                else:
+                    cr.set_source_rgba(*((0, 0, 0, 0.9) if is_light(layer["color"]) else (1, 1, 1, 0.95)))
                 cr.stroke()
             cr.move_to(x, y)
             cr.set_source_rgb(r, g, b)
@@ -782,7 +863,7 @@ def compose(im, layers, backdrop):
         if layer.get("hidden"):
             continue
         if layer["kind"] not in ("blur", "mosaic"):
-            paint_layer(cr, layer, width, height)
+            paint_layer(cr, layer, width, height, backdrop["radius"] * max(width, height) if backdrop else 0)
             continue
         (bx, by, bw, bh), radius = blur_area(layer, width, height)
         if bw < 1 or bh < 1:

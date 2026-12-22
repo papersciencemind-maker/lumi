@@ -82,8 +82,9 @@ class Item(GObject.Object):
         self.texture = None
 
 
-SHAPE_STYLE = ("fill", "stroke", "fill_color", "gradient")
-TEXT_STYLE = ("font", "bold", "italic", "align", "shadow", "outline", "fill")
+SHAPE_STYLE = ("fill", "stroke", "fill_color", "gradient", "stroke_align")
+TEXT_STYLE = ("font", "bold", "italic", "align", "shadow", "outline", "fill", "box_color", "outline_color")
+ANY_STYLE = ("opacity", "dash", "gap", "marker", "clip")
 
 
 class Window(Gtk.ApplicationWindow):
@@ -413,6 +414,8 @@ class Window(Gtk.ApplicationWindow):
         if on and self.show_edit:
             self._set_edit(False)
         self.show_mark = on
+        if not on:
+            self.view.end_typing()
         self.mark_action.set_state(GLib.Variant("b", on))
         if on and self._editable():
             if self.view.turns:             # a view turned with R: draw on it as it is seen
@@ -504,6 +507,7 @@ class Window(Gtk.ApplicationWindow):
     def pick_tool(self, name):
         if not self._editable():
             return
+        self.view.end_typing()
         self.tool = name
         self.toolbar.show_tool(name)
         self.view.set_tool(name)
@@ -525,7 +529,7 @@ class Window(Gtk.ApplicationWindow):
         picks = self._picks()
         if not picks or not self._editable():
             return
-        names = {"text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}
+        names = {"box": "fill", "text_color": "color", "text_size": "size", "number_size": "size", "sticker_size": "size", "cell": "strength"}
         layers = list(self.view.layers)
         touched = None
         for i in picks:
@@ -536,7 +540,7 @@ class Window(Gtk.ApplicationWindow):
                 if name == "width" and layer["kind"] == "highlight":
                     value *= 4
                 shape = layer["kind"] in ("rect", "ellipse")
-                if name in layer or name in ("opacity", "dash", "gap", "marker") or \
+                if name in layer or name in ANY_STYLE or \
                         (layer["kind"] == "text" and name in TEXT_STYLE) or (shape and name in SHAPE_STYLE) or \
                         (layer["kind"] == "rect" and name == "round"):
                     new[name] = value
@@ -632,6 +636,19 @@ class Window(Gtk.ApplicationWindow):
         layers[i] = dict(layers[i], hidden=hidden)
         self._put_layers(layers)
 
+    def layer_locked(self, i, locked):
+        layers = list(self.view.layers)
+        layers[i] = dict(layers[i], locked=locked)
+        if locked and i in self.view.picks:
+            self.view.picks = [p for p in self.view.picks if p != i]
+        self._put_layers(layers)
+        self._sync_panel()
+
+    def layer_rename(self, i, name):
+        layers = list(self.view.layers)
+        layers[i] = dict(layers[i], name=name.strip() or None)
+        self._put_layers(layers)
+
     def layer_move(self, i, step):
         layers = list(self.view.layers)
         layers[i], layers[i + step] = layers[i + step], layers[i]
@@ -668,65 +685,28 @@ class Window(Gtk.ApplicationWindow):
         """Type text right on the picture: the layer is made first and follows every key."""
         path = self.current()
         self.view.selected = index
-        self.view.editing = True
-        self.view._redraw()
         self._sync_panel()
-        text = Gtk.TextView(wrap_mode=Gtk.WrapMode.NONE, accepts_tab=False, top_margin=4, bottom_margin=4,
-                            left_margin=6, right_margin=6)
-        text.get_buffer().set_text(self.view.layers[index]["text"])
-        text.set_size_request(220, -1)
-        pop = Gtk.Popover(child=text, autohide=True, position=Gtk.PositionType.BOTTOM)
-        pop.set_parent(self.view)
-        px, py, pw, ph = self.view._picture_box()
-        x0, y0, x1, y1 = markup.box(self.view.layers[index], self.view.picture.width, self.view.picture.height)
-        k = pw / self.view.picture.width
-        spot = Gdk.Rectangle()
-        spot.x, spot.y = int(px + (x0 + x1) / 2 * k), int(py + y1 * k) + 4
-        spot.width, spot.height = 1, 1
-        pop.set_pointing_to(spot)
-        state = {"index": index}
 
-        def changed(buffer):
+        def changed(i, text):
             layers = list(self.view.layers)
-            if path == self.current() and state["index"] < len(layers):
-                layers[state["index"]] = dict(layers[state["index"]], text=buffer.get_text(
-                    buffer.get_start_iter(), buffer.get_end_iter(), False))
+            if path == self.current() and i < len(layers):
+                layers[i] = dict(layers[i], text=text)
                 self._put_layers(layers, "text", True)
-                self.view.editing = True
-        text.get_buffer().connect("changed", changed)
 
-        def finish(*_):
-            if not pop.get_visible():
-                return
-            pop.popdown()
-        keys = Gtk.EventControllerKey()
-
-        def key(_c, keyval, _code, mods):
-            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not mods & Gdk.ModifierType.SHIFT_MASK:
-                finish()
-                return True
-            return False
-        keys.connect("key-pressed", key)
-        text.add_controller(keys)
-
-        def closed(p):
-            self.view.editing = False
+        def done():
             self._last_change = (None, 0.0)
             layers = list(self.view.layers)
-            if path == self.current() and state["index"] < len(layers) and not layers[state["index"]]["text"].strip():
-                del layers[state["index"]]                      # nothing typed: no layer
+            if path == self.current() and index < len(layers) and not layers[index]["text"].strip():
+                del layers[index]                               # nothing typed: no layer
                 self.view.selected = None
                 self._put_layers(layers, "text", True)
                 self._last_change = (None, 0.0)
-            if path == self.current() and state["index"] < len(self.view.layers):
+            elif path == self.current() and index < len(self.view.layers):
                 self.pick_tool("select")                       # so its font, size and style can be changed
-                self.view.select(state["index"])
+                self.view.select(index)
             self.view._redraw()
             self._sync_panel()
-            GLib.idle_add(p.unparent)
-        pop.connect("closed", closed)
-        self.text_popover = pop
-        GLib.idle_add(lambda: (pop.popup(), text.grab_focus()) and False)
+        self.view.begin_typing(index, changed, done)
 
     def choose_file(self, title, done, folder=None):
         dialog = Gtk.FileDialog(title=title)
@@ -1259,7 +1239,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _key(self, _c, keyval, _code, state):
         name = Gdk.keyval_name(keyval) or ""
-        if isinstance(self.get_focus(), Gtk.Text):
+        if isinstance(self.get_focus(), Gtk.Text) or self.view.typing:
             return False                  # typing: letters are letters
         if self.show_mark:
             if state & Gdk.ModifierType.CONTROL_MASK and name in ("z", "Z", "y"):

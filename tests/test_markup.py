@@ -222,3 +222,46 @@ class FillAndGroupTest(unittest.TestCase):
         self.assertAlmostEqual(boxes[1][0] - boxes[0][2], boxes[2][0] - boxes[1][2])
         alone = markup.aligned_layers((a,), [0], "right", 200, 100)
         self.assertAlmostEqual(markup.box(alone[0], 200, 100)[2], 200)
+
+
+class EdgeTest(unittest.TestCase):
+    RECT = {"kind": "rect", "pts": ((0.2, 0.2), (0.8, 0.8)), "color": "#ff0000", "width": 0.1, "round": 0,
+            "stroke": True, "fill": False}
+
+    def paint(self, **kw):
+        return markup.compose(Image.new("RGB", (100, 100), "white"), (dict(self.RECT, **kw),), None)
+
+    def test_outline_inside_center_outside(self):
+        red = lambda out, x: out.getpixel((x, 50))[:3] == (255, 0, 0)
+        inside, centre, outside = (self.paint(stroke_align=a) for a in ("inside", "center", "outside"))
+        self.assertTrue(red(inside, 22) and red(inside, 28) and not red(inside, 17) and not red(inside, 35))
+        self.assertTrue(red(centre, 17) and red(centre, 24) and not red(centre, 12))
+        self.assertTrue(red(outside, 12) and red(outside, 17) and not red(outside, 23))
+        self.assertEqual(markup.box(dict(self.RECT, stroke_align="inside"), 100, 100), (20, 20, 80, 80))
+        self.assertEqual(markup.box(dict(self.RECT, stroke_align="outside"), 100, 100), (10, 10, 90, 90))
+
+    def test_clip_to_picture_and_lock(self):
+        big = dict(self.RECT, pts=((-0.5, 0.2), (0.5, 0.8)), fill=True, stroke=False)
+        back = dict(markup.NEW_BACKDROP, bg="white", l=0.5, r=0.5, t=0.1, b=0.1, shadow=0, radius=0.0)
+        out = markup.compose(Image.new("RGB", (100, 100), "blue"), (big,), back)        # the layer sticks out left
+        self.assertEqual(out.getpixel((25, 80))[:3], (255, 0, 0))
+        out = markup.compose(Image.new("RGB", (100, 100), "blue"), (dict(big, clip=True),), back)
+        self.assertEqual(out.getpixel((25, 80))[:3], (255, 255, 255))
+        self.assertEqual(out.getpixel((75, 80))[:3], (255, 0, 0))
+        self.assertIsNone(markup.hit((dict(self.RECT, locked=True),), 50, 20, 100, 100, 3))
+        self.assertEqual(markup.hit((self.RECT,), 50, 20, 100, 100, 3), 0)
+
+    def test_fade_keeps_the_colour(self):
+        layer = {"kind": "rect", "pts": ((0, 0), (1, 1)), "color": "#000000", "width": 0, "round": 0, "stroke": False,
+                 "fill": True, "gradient": {"angle": 0, "stops": ((0.0, "#000000", 1.0), (1.0, "#ff0000", 0.0))}}
+        out = markup.compose(Image.new("RGB", (100, 10), "white"), (layer,), None)
+        r, g, b = out.getpixel((50, 5))[:3]
+        self.assertTrue(r > g and g < 200)                        # halfway: reddish-dark, half see-through
+
+    def test_caret_and_click(self):
+        layer = {"kind": "text", "pts": ((0.1, 0.1), (0.9, 0.5)), "text": "abc def", "size": 0.1, "color": "#000000"}
+        x1 = markup.caret_rect(layer, 400, 200, 1)[0]
+        x3 = markup.caret_rect(layer, 400, 200, 3)[0]
+        self.assertLess(x1, x3)
+        self.assertEqual(markup.index_at(layer, 400, 200, x3 + 1, 50), 3)
+        self.assertEqual(markup.index_at(layer, 400, 200, 0, 50), 0)

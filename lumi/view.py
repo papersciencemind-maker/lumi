@@ -53,6 +53,12 @@ class ImageView(Gtk.Widget):
         self.guides = []
         self._free = False
         self.editing = False                   # a text layer is being typed: show its frame
+        self.typing = None                     # while typing on the picture: index, caret, tentative text
+        self.im = Gtk.IMMulticontext()         # input methods (Vietnamese, accents...) type through this
+        self.im.set_client_widget(self)
+        self.im.connect("commit", lambda _c, text: self._insert(text))
+        self.im.connect("preedit-changed", self._preedit_changed)
+        self._caret_on = True
         self._mode = None                      # what the current drag does while marking up
         self._frame_texture = (None, None)
         self._no_drag = False
@@ -88,6 +94,10 @@ class ImageView(Gtk.Widget):
         click = Gtk.GestureClick()
         click.connect("pressed", self._pressed)
         self.add_controller(click)
+        typing = Gtk.EventControllerKey()
+        typing.set_im_context(self.im)
+        typing.connect("key-pressed", self._type_key)
+        self.add_controller(typing)
         pinch = Gtk.GestureZoom()
         pinch.connect("begin", lambda *_: setattr(self, "_pinch0", self.zoom))
         pinch.connect("scale-changed", self._pinch)
@@ -448,6 +458,7 @@ class ImageView(Gtk.Widget):
         return cache[key]
 
     def _paint_guides(self, cr, s):
+        self._caret_paint(cr, s)
         cr.set_line_width(1.2 / s)
         cr.set_source_rgb(1.0, 0.18, 0.55)
         for kind, at, a, b in self.guides:                       # snap guides
@@ -536,8 +547,131 @@ class ImageView(Gtk.Widget):
         self._redraw()
         self.emit("picked")
 
+    # ---- typing right on the picture
+    def begin_typing(self, index, on_text, on_done):
+        self.end_typing()
+        text = self.layers[index]["text"]
+        self.typing = {"index": index, "caret": len(text), "base": text, "pre": "", "on_text": on_text,
+                       "on_done": on_done}
+        self.editing = True
+        self._caret_on = True
+        self.grab_focus()
+        self.im.focus_in()
+        self._blink = GLib.timeout_add(530, self._blink_step, self.typing)
+        self._redraw()
+
+    def end_typing(self):
+        t, self.typing = self.typing, None
+        if not t:
+            return
+        self.im.reset()
+        self.im.focus_out()
+        self.editing = False
+        t["on_done"]()
+        self._redraw()
+
+    def _blink_step(self, t):
+        if self.typing is not t:
+            return False
+        self._caret_on = not self._caret_on
+        self.queue_draw()
+        return True
+
+    def _show_text(self):
+        t = self.typing
+        c = t["caret"]
+        t["on_text"](t["index"], t["base"][:c] + t["pre"] + t["base"][c:])
+
+    def _insert(self, text):
+        t = self.typing
+        if not t:
+            return
+        c = t["caret"]
+        t["pre"] = ""
+        t["base"] = t["base"][:c] + text + t["base"][c:]
+        t["caret"] = c + len(text)
+        self._caret_on = True
+        self._show_text()
+
+    def _preedit_changed(self, im):
+        t = self.typing
+        if t:
+            t["pre"] = im.get_preedit_string()[0]
+            self._show_text()
+
+    def _caret_to(self, index):
+        self.typing["caret"] = max(0, min(len(self.typing["base"]), index))
+        self._caret_on = True
+        self._redraw()
+
+    def _type_key(self, _c, keyval, _code, state):
+        t = self.typing
+        if not t or t["pre"]:
+            return False                                    # the input method is composing: it decides
+        name = Gdk.keyval_name(keyval) or ""
+        shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        text, c = t["base"], t["caret"]
+        if name in ("Return", "KP_Enter"):
+            if shift:
+                self._insert("\n")
+            else:
+                self.end_typing()
+            return True
+        if name == "Escape":
+            self.end_typing()
+            return True
+        if name == "BackSpace" and c:
+            t["base"] = text[:c - 1] + text[c:]
+            t["caret"] = c - 1
+        elif name == "Delete" and c < len(text):
+            t["base"] = text[:c] + text[c + 1:]
+        elif name == "Left":
+            self._caret_to(c - 1)
+            return True
+        elif name == "Right":
+            self._caret_to(c + 1)
+            return True
+        elif name == "Home":
+            self._caret_to(text.rfind("\n", 0, c) + 1)
+            return True
+        elif name == "End":
+            end = text.find("\n", c)
+            self._caret_to(len(text) if end < 0 else end)
+            return True
+        elif name in ("Up", "Down"):
+            layer = dict(self.layers[t["index"]])
+            x, y0, y1 = markup.caret_rect(layer, self.picture.width, self.picture.height, c)
+            line = y1 - y0
+            self._caret_to(markup.index_at(layer, self.picture.width, self.picture.height, x,
+                                           y0 - line * 0.5 if name == "Up" else y1 + line * 0.5))
+            return True
+        elif ctrl and name in ("v", "V"):
+            self.get_clipboard().read_text_async(None, lambda cb, r: self._insert(cb.read_text_finish(r) or ""))
+            return True
+        elif ctrl or name in ("Tab", "F1", "F2"):
+            return ctrl                                      # keep the other shortcuts from typing
+        else:
+            return False
+        self._caret_on = True
+        self._show_text()
+        return True
+
+    def _caret_paint(self, cr, s):
+        t = self.typing
+        if not t or not self._caret_on or t["index"] >= len(self.layers):
+            return
+        layer = self.layers[t["index"]]
+        c = t["caret"] + len(t["pre"])
+        x, y0, y1 = markup.caret_rect(layer, self.picture.width, self.picture.height, c, layer["text"])
+        cr.set_source_rgb(0.04, 0.52, 1.0)
+        cr.set_line_width(1.6 / s)
+        cr.move_to(x, y0)
+        cr.line_to(x, y1)
+        cr.stroke()
+
     def select_all(self):
-        self.picks = [i for i, l in enumerate(self.layers) if not l.get("hidden")]
+        self.picks = [i for i, l in enumerate(self.layers) if not l.get("hidden") and not l.get("locked")]
         self._redraw()
         self.emit("picked")
 
@@ -557,7 +691,9 @@ class ImageView(Gtk.Widget):
             layer["fill"] = st.get("fill", False)
             if kind in ("rect", "ellipse"):
                 layer.update(stroke=st.get("stroke", True), fill_color=st.get("fill_color"),
-                             gradient=st.get("gradient"))
+                             gradient=st.get("gradient"), stroke_align=st.get("stroke_align", "inside"))
+            if st.get("clip"):
+                layer["clip"] = True
             if kind in ("pen", "line", "arrow", "rect", "ellipse"):
                 layer.update(dash=st.get("dash", "solid"), gap=st.get("gap", 1.0), marker=st.get("marker", False))
             if kind == "rect":
@@ -566,6 +702,8 @@ class ImageView(Gtk.Widget):
                 layer["strength"] = st.get("strength", 0.012) if kind == "blur" else st.get("cell", 0.02)
                 layer["width"] = 0
             elif kind == "text":
+                layer["color"] = st.get("text_color", markup.PALETTE[0])
+                layer["fill"] = st.get("box", False)
                 layer.update(text="", size=st.get("text_size", 0.035), font=st.get("font", "Sans"),
                              bold=st.get("bold", True), italic=st.get("italic", False), align=st.get("align", 1),
                              shadow=st.get("shadow", True), outline=st.get("outline", False), width=0)
@@ -867,6 +1005,12 @@ class ImageView(Gtk.Widget):
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
             return
         if self.tool:
+            if self.typing and self.picture:
+                px, py = self._to_picture(x, y)
+                x0, y0, x1, y1 = markup.box(self.layers[self.typing["index"]], self.picture.width, self.picture.height)
+                if x0 <= px <= x1 and y0 <= py <= y1:
+                    self._mode = None
+                    return
             state = g.get_current_event_state()
             self._mark_begin(x, y, bool(state & Gdk.ModifierType.CONTROL_MASK), bool(state & Gdk.ModifierType.SHIFT_MASK))
             return
@@ -904,6 +1048,15 @@ class ImageView(Gtk.Widget):
 
     def _pressed(self, _g, n, x, y):
         self.grab_focus()
+        if self.typing and self.picture:
+            px, py = self._to_picture(x, y)
+            layer = self.layers[self.typing["index"]]
+            x0, y0, x1, y1 = markup.box(layer, self.picture.width, self.picture.height)
+            if x0 <= px <= x1 and y0 <= py <= y1:                       # inside the frame: put the caret there
+                self._caret_to(markup.index_at(layer, self.picture.width, self.picture.height, px, py))
+                self._no_drag = True
+                return
+            self.end_typing()
         if n >= 2:
             self._no_drag = True
         if n == 2 and self.tool == "select" and self.selected is not None and \
