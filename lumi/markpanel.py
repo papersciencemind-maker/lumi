@@ -192,6 +192,12 @@ class MarkPanel(Gtk.Box):
         self.marker = Gtk.CheckButton(label="Highlighter (see-through, wide)")
         self.marker.connect("toggled", lambda b: self.loading or owner.set_style("marker", b.get_active()))
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
+        self.blur_shape_row = Gtk.Box(spacing=8)
+        self.blur_shape_row.append(Gtk.Label(label="Shape", xalign=0, hexpand=True))
+        self.blur_shape = Gtk.DropDown.new_from_strings(["Rectangle", "Ellipse"])
+        self.blur_shape.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
+            "oval", d.get_selected() == 1))
+        self.blur_shape_row.append(self.blur_shape)
         self.corners = _slider("Corners  (sharp ↔ round)", lambda v: self.loading or owner.set_style("round", v / 200.0),
                                0, 100)
         self.opacity = _slider("Opacity", lambda v: self.loading or owner.set_style("opacity", v / 100.0), 10, 100)
@@ -200,7 +206,7 @@ class MarkPanel(Gtk.Box):
         self.size = _slider("Size", self._size_changed)
         self.strength = _slider("Blur strength", self._strength_changed)
         self._build_shape_box(owner)
-        for w in (self.opacity, self.thickness, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
+        for w in (self.opacity, self.thickness, self.blur_shape_row, self.dash_row, self.gap, self.corners, self.marker, self.size, self.strength,
                   self.shape_box, self.clip):
             self.style_box.append(w)
         self.no_style = Gtk.Label(label="Choose a tool or a layer to style it.", xalign=0, wrap=True)
@@ -554,8 +560,17 @@ class MarkPanel(Gtk.Box):
         self.dash_row.set_visible(lined)
         self.marker.set_visible(lined)
         self.gap.set_visible(lined)
-        self.corners.set_visible(kind == "rect")
-        self.shape_box.set_visible(kind in ("rect", "ellipse"))
+        blurry = kind in ("blur", "mosaic")
+        boxed = kind == "text" and bool(layer and (layer.get("fill") or layer.get("outline")) or
+                                        not layer and (style.get("box") or style.get("outline")))
+        self.corners.set_visible(kind == "rect" or blurry or boxed)
+        self.blur_shape_row.set_visible(blurry)
+        self.shape_box.set_visible(kind in ("rect", "ellipse") or blurry)
+        for w in (self.fill_check, self.fill_well, self.fill_box):
+            w.set_visible(not blurry)
+        self.thickness.set_visible(kind in shapes or blurry)
+        self.dash_row.set_visible(lined or blurry)
+        self.gap.set_visible(lined or blurry)
         self.strength_kind = kind
         self.strength.set_visible(kind in ("blur", "mosaic"))
         self.strength.name_label.set_text("Block size" if kind == "mosaic" else "Blur strength")
@@ -569,14 +584,17 @@ class MarkPanel(Gtk.Box):
         if layer and layer["kind"] == "highlight":
             width /= 4
         self.thickness.scale.set_value(width / 0.0004)
-        self.corners.scale.set_value(value("round", 0.08) * 200)
+        self.corners.scale.set_value(value("round", 0.0 if kind in ("blur", "mosaic") else
+                                           0.15 if kind == "text" else 0.08) * 200)
+        self.blur_shape.set_selected(1 if value("oval", False) else 0)
         self.opacity.scale.set_value(value("opacity", 1.0) * 100)
         self.dash.set_selected(markup.DASHES.index(value("dash", "solid")))
         self.gap.scale.set_value(value("gap", 1.0) * 50)
         self.marker.set_active(bool(value("marker", False)))
         fill = bool(value("fill", False))
         self.fill_check.set_active(fill)
-        self.stroke_check.set_active(bool(layer.get("stroke", not fill)) if layer else style.get("stroke", True))
+        self.stroke_check.set_active(bool(layer.get("stroke", not fill and kind != "blur" and kind != "mosaic"))
+                                     if layer else style.get("stroke", True))
         self.current_colour = value("color", markup.PALETTE[0])
         grad = value("gradient", None)
         self.fill_box.set_visible(fill)

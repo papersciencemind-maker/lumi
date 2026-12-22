@@ -265,3 +265,29 @@ class EdgeTest(unittest.TestCase):
         self.assertLess(x1, x3)
         self.assertEqual(markup.index_at(layer, 400, 200, x3 + 1, 50), 3)
         self.assertEqual(markup.index_at(layer, 400, 200, 0, 50), 0)
+
+
+class BlurShapeTest(unittest.TestCase):
+    def pic(self):
+        im = Image.new("RGB", (100, 100), "white")
+        for x in range(100):
+            for y in range(100):
+                im.putpixel((x, y), (255, 0, 0) if (x // 2 + y // 2) % 2 else (0, 0, 255))
+        return im
+
+    def test_mosaic_ellipse_and_border(self):
+        layer = {"kind": "mosaic", "pts": ((0.2, 0.2), (0.8, 0.8)), "strength": 0.2, "width": 0.04, "oval": True,
+                 "stroke": True, "color": "#00ff00", "stroke_align": "inside"}
+        out = markup.compose(self.pic(), (layer,), None)
+        corner, middle = out.getpixel((22, 22))[:3], out.getpixel((50, 50))[:3]
+        self.assertEqual(corner, self.pic().getpixel((22, 22)))          # outside the ellipse: untouched
+        self.assertNotEqual(middle, self.pic().getpixel((50, 50)))        # inside: blocks
+        self.assertEqual(out.getpixel((50, 21))[:3], (0, 255, 0))         # the border on top
+
+    def test_text_box_corners(self):
+        base = {"kind": "text", "pts": ((0.1, 0.1), (0.9, 0.9)), "text": "a", "size": 0.05, "color": "#ffffff",
+                "fill": True, "box_color": "#ff0000"}
+        sharp = markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, round=0.0),), None)
+        round_ = markup.compose(Image.new("RGB", (100, 100), "white"), (dict(base, round=0.5),), None)
+        self.assertEqual(sharp.getpixel((11, 11))[:3], (255, 0, 0))
+        self.assertEqual(round_.getpixel((11, 11))[:3], (255, 255, 255))

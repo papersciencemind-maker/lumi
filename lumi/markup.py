@@ -236,9 +236,9 @@ def box(layer, width, height):
         return x - half, y - half, x + half, y + half
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     share = 0.5
-    if kind in ("rect", "ellipse"):                       # an outline inside the shape takes no room outside it
+    if kind in ("rect", "ellipse", "blur", "mosaic"):     # an outline inside the shape takes no room outside it
         share = {"inside": 0.0, "center": 0.5, "outside": 1.0}[layer.get("stroke_align", "center")]
-        if not layer.get("stroke", not layer.get("fill")):
+        if not layer.get("stroke", not layer.get("fill") and kind in ("rect", "ellipse")):
             share = 0.0
     grow = layer.get("width", 0) * long_side * share
     return min(xs) - grow, min(ys) - grow, max(xs) + grow, max(ys) + grow
@@ -698,11 +698,12 @@ def _paint_layer(cr, layer, width, height):
         x, y = x0 + pad, y0 + pad
         contrast = (0.08, 0.08, 0.1) if is_light(layer["color"]) else (1, 1, 1)
         if layer.get("fill"):                                 # a box behind the text, with its own colour and border
-            rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
+            radius = min(x1 - x0, y1 - y0) * layer["round"] if "round" in layer else size * 0.35
+            rounded(cr, x0, y0, x1 - x0, y1 - y0, radius)
             cr.set_source_rgb(*rgb(layer["box_color"]) if layer.get("box_color") else contrast)
             cr.fill()
             if layer.get("outline"):
-                rounded(cr, x0, y0, x1 - x0, y1 - y0, size * 0.35)
+                rounded(cr, x0, y0, x1 - x0, y1 - y0, radius)
                 cr.set_source_rgb(*rgb(layer["outline_color"]) if layer.get("outline_color") else (r, g, b))
                 cr.set_line_width(max(1.0, size * 0.07))
                 cr.stroke()
@@ -740,6 +741,27 @@ def _paint_layer(cr, layer, width, height):
     elif kind == "sticker":
         _sticker(cr, layer, *box(layer, width, height))
     cr.restore()
+
+
+def blur_shape(cr, layer, x, y, w, h):
+    """The outline of a blur or mosaic layer (a rounded rectangle or an ellipse) as the current path."""
+    cr.new_path()
+    if layer.get("oval"):
+        cr.save()
+        cr.translate(x + w / 2, y + h / 2)
+        cr.scale(max(w, 1e-6) / 2, max(h, 1e-6) / 2)
+        cr.arc(0, 0, 1, 0, 2 * math.pi)
+        cr.restore()
+    else:
+        rounded(cr, x, y, w, h, min(w, h) * layer.get("round", 0.0))
+
+
+def border_of(layer):
+    """A blur or mosaic layer's outline as a layer of its own (a rectangle or ellipse without fill), or None."""
+    if layer["kind"] not in ("blur", "mosaic") or not layer.get("stroke") or layer.get("width", 0) <= 0:
+        return None
+    keep = {k: layer[k] for k in ("pts", "color", "width", "dash", "gap", "round", "stroke_align") if k in layer}
+    return dict(keep, kind="ellipse" if layer.get("oval") else "rect", fill=False, stroke=True)
 
 
 def blur_area(layer, width, height):
@@ -875,23 +897,27 @@ def compose(im, layers, backdrop):
             piece = im.crop((int(bx), int(by), int(bx + bw) + 1, int(by + bh) + 1))
             small = piece.resize((max(1, piece.width // cell), max(1, piece.height // cell)), Image.BOX)
             cr.save()
-            cr.rectangle(bx, by, bw, bh)
+            blur_shape(cr, layer, bx, by, bw, bh)
             cr.clip()
             cr.translate(int(bx), int(by))
             cr.set_source_surface(surface(small.resize(piece.size, Image.NEAREST)), 0, 0)
             cr.paint()
             cr.restore()
+            if border_of(layer):
+                paint_layer(cr, border_of(layer), width, height)
             continue
         pad = int(radius * 2) + 1
         left, top = max(0, int(bx) - pad), max(0, int(by) - pad)
         piece = im.crop((left, top, min(width, int(bx + bw) + pad), min(height, int(by + bh) + pad)))
         soft = surface(piece.filter(ImageFilter.GaussianBlur(radius)))
         cr.save()
-        cr.rectangle(bx, by, bw, bh)
+        blur_shape(cr, layer, bx, by, bw, bh)
         cr.clip()
         cr.set_source_surface(soft, left, top)
         cr.paint()
         cr.restore()
+        if border_of(layer):
+            paint_layer(cr, border_of(layer), width, height)
     return image(out)
 
 

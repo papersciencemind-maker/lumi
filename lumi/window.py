@@ -539,10 +539,12 @@ class Window(Gtk.ApplicationWindow):
                 name = names.get(key, key)
                 if name == "width" and layer["kind"] == "highlight":
                     value *= 4
-                shape = layer["kind"] in ("rect", "ellipse")
+                blurry = layer["kind"] in ("blur", "mosaic")
+                shape = layer["kind"] in ("rect", "ellipse") or (blurry and name in ("stroke", "stroke_align"))
                 if name in layer or name in ANY_STYLE or \
                         (layer["kind"] == "text" and name in TEXT_STYLE) or (shape and name in SHAPE_STYLE) or \
-                        (layer["kind"] == "rect" and name == "round"):
+                        (layer["kind"] in ("rect", "text") or blurry) and name == "round" or \
+                        (blurry and name == "oval"):
                     new[name] = value
                     touched = name
             if new != layer:

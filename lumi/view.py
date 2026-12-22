@@ -415,23 +415,45 @@ class ImageView(Gtk.Widget):
                 paint(waiting)
                 waiting = []
             (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
+            border = markup.border_of(layer)
             if layer["kind"] == "mosaic":
                 found = self._mosaic(layer, x, y, bw, bh, radius)
                 if found:
-                    snapshot.append_scaled_texture(found, Gsk.ScalingFilter.NEAREST, Graphene.Rect().init(
-                        -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
+                    rect = Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s)
+                    self._push_shape_clip(snapshot, layer, rect)
+                    snapshot.append_scaled_texture(found, Gsk.ScalingFilter.NEAREST, rect)
+                    snapshot.pop()
+                if border:
+                    waiting.append(border)
                 continue
             if bw * s >= 1 and bh * s >= 1:
-                snapshot.push_clip(Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
+                self._push_shape_clip(snapshot, layer, Graphene.Rect().init(
+                    -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
                 snapshot.push_blur(2 * radius * s)       # GSK's radius is twice the Gaussian's
                 picture()
                 snapshot.pop()
                 snapshot.pop()
+            if border:
+                waiting.append(border)
         chosen = []
         if self.tool == "select" or self.editing:
             chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
         if waiting or chosen:
             paint(waiting, chosen)
+
+    def _push_shape_clip(self, snapshot, layer, rect):
+        """Clip to a blur or mosaic layer's shape: a (rounded) rectangle or an ellipse."""
+        w, h = rect.get_width(), rect.get_height()
+        if layer.get("oval"):
+            radii = (w / 2, h / 2)
+        else:
+            r = min(min(w, h) * layer.get("round", 0.0) * 1.45, w / 2, h / 2)
+            radii = (r, r)
+        if radii[0] <= 0.5 and radii[1] <= 0.5:
+            snapshot.push_clip(rect)
+            return
+        size = Graphene.Size().init(*radii)
+        snapshot.push_rounded_clip(Gsk.RoundedRect().init(rect, size, size, size, size))
 
     def _mosaic(self, layer, x, y, bw, bh, cell):
         """Blocks of the picture under a mosaic layer, as a small texture drawn with hard edges."""
@@ -700,7 +722,8 @@ class ImageView(Gtk.Widget):
                 layer["round"] = st.get("round", 0.08)
             elif kind in ("blur", "mosaic"):
                 layer["strength"] = st.get("strength", 0.012) if kind == "blur" else st.get("cell", 0.02)
-                layer["width"] = 0
+                layer.update(width=0.004, stroke=False, round=0.0, oval=False, stroke_align="inside",
+                             dash="solid", gap=1.0)
             elif kind == "text":
                 layer["color"] = st.get("text_color", markup.PALETTE[0])
                 layer["fill"] = st.get("box", False)
