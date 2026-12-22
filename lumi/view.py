@@ -3,6 +3,7 @@ import math
 
 import cairo
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageFilter
 
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
@@ -25,6 +26,9 @@ class Shown:
 
     def __init__(self, path, texture, width, height):
         self.path, self.texture, self.width, self.height, self.animation = path, texture, width, height, None
+
+
+BLUR_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lumi-blur")
 
 
 class ImageView(Gtk.Widget):
@@ -426,33 +430,16 @@ class ImageView(Gtk.Widget):
             (x, y, bw, bh), radius = markup.blur_area(layer, width, height)
             border = markup.border_of(layer)
             if self.lite:                                # the plain shape stands in while it is being changed
-                waiting.append(dict(layer, kind="ellipse" if layer.get("oval") else "rect", fill=True,
-                                    fill_color="#4f86e6", gradient=None, opacity=0.4, stroke=bool(layer.get("stroke")),
-                                    stroke_align=layer.get("stroke_align", "inside")))
-                continue
-            if layer["kind"] == "mosaic":
-                found = self._mosaic(layer, x, y, bw, bh, radius)
-                if found:
-                    rect = Graphene.Rect().init(-width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s)
-                    self._push_shape_clip(snapshot, layer, rect)
-                    snapshot.append_scaled_texture(found, Gsk.ScalingFilter.NEAREST, rect)
-                    snapshot.pop()
-                if border:
-                    waiting.append(border)
+                waiting.append(self._plain(layer))
                 continue
             if bw * s >= 1 and bh * s >= 1:
-                self._push_shape_clip(snapshot, layer, Graphene.Rect().init(
-                    -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
-                ready = self._blurred(layer, x, y, bw, bh, radius)
-                if ready:                                # a blurred copy made once: cheap while corners etc. change
-                    texture, bx0, by0, bw0, bh0 = ready
-                    snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR, Graphene.Rect().init(
-                        -width * s / 2 + bx0 * s, -height * s / 2 + by0 * s, bw0 * s, bh0 * s))
-                else:
-                    snapshot.push_blur(2 * radius * s)   # GSK's radius is twice the Gaussian's
-                    picture()
-                    snapshot.pop()
-                snapshot.pop()
+                ready = self._effect(layer, x, y, bw, bh, radius)
+                if ready:                                # the shape is baked into the texture: no clip is needed
+                    snapshot.append_scaled_texture(ready, Gsk.ScalingFilter.LINEAR, Graphene.Rect().init(
+                        -width * s / 2 + x * s, -height * s / 2 + y * s, bw * s, bh * s))
+                else:                                    # still being made (on another thread): the plain shape stands in
+                    waiting.append(self._plain(layer))
+                    continue
             if border:
                 waiting.append(border)
         chosen = []
@@ -460,6 +447,13 @@ class ImageView(Gtk.Widget):
             chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
         if waiting or chosen or (self.ctrl and self._hover is not None):
             paint(waiting, chosen)
+
+    @staticmethod
+    def _plain(layer):
+        """A blur or mosaic layer as an ordinary tinted shape."""
+        return dict(layer, kind="ellipse" if layer.get("oval") else "rect", fill=True, fill_color="#4f86e6",
+                    gradient=None, opacity=0.4, stroke=bool(layer.get("stroke")),
+                    stroke_align=layer.get("stroke_align", "inside"))
 
     def _push_shape_clip(self, snapshot, layer, rect):
         """Clip to a blur or mosaic layer's shape: a (rounded) rectangle or an ellipse."""
@@ -495,42 +489,81 @@ class ImageView(Gtk.Widget):
             self._pixels = (self.texture, a[:, :self.texture.get_width(), :3], {})
         return self._pixels[1]
 
-    def _blurred(self, layer, x, y, bw, bh, radius):
-        """(texture, x, y, w, h in picture pixels) of the blurred picture under a blur layer once it is made
-        (it is made when the program is idle, so dragging a slider never waits for it), else None."""
+    def _effect(self, layer, x, y, bw, bh, radius):
+        """The texture of a blur or mosaic layer, its shape already cut out of it, once it is made (on another
+        thread, so the window never waits for it), else None."""
         if not self.texture or bw < 1 or bh < 1:
             return None
         if self._blurs[0] is not self.texture:
             self._blurs = (self.texture, {}, set())
         _t, ready, making = self._blurs
-        key = (layer["pts"], layer["strength"])
+        key = (layer["kind"], layer["pts"], layer["strength"], bool(layer.get("oval")), layer.get("round", 0.0),
+               layer.get("radii"), markup.SQUIRCLE)
         if key in ready:
             return ready[key]
-        if key not in making:
+        if key not in making and not self.lite:
             making.add(key)
-            GLib.idle_add(self._make_blur, self.texture, key, x, y, bw, bh, radius)
+            try:
+                pixels = self._pixel_array()
+                k = self.texture.get_width() / self.picture.width
+                pad = int(radius * k * 2) + 1 if layer["kind"] == "blur" else 0
+                ax0, ay0 = int(x * k), int(y * k)
+                ax1, ay1 = max(ax0 + 1, int(round((x + bw) * k))), max(ay0 + 1, int(round((y + bh) * k)))
+                px0, py0 = max(0, ax0 - pad), max(0, ay0 - pad)
+                px1, py1 = min(pixels.shape[1], ax1 + pad), min(pixels.shape[0], ay1 + pad)
+                if px1 <= px0 or py1 <= py0:
+                    raise ValueError("outside the picture")
+                piece = np.ascontiguousarray(pixels[py0:py1, px0:px1])          # a copy: the thread owns it
+                BLUR_WORKER.submit(self._effect_job, self.texture, key, dict(layer), piece, (px0, py0, ax0, ay0, ax1, ay1),
+                                   radius * k, bw, bh, k)
+            except Exception:
+                ready[key] = None
+                making.discard(key)
         return None
 
-    def _make_blur(self, texture, key, x, y, bw, bh, radius):
-        _t, ready, making = self._blurs
-        if texture is not self.texture or self._blurs[0] is not texture:
-            return False
+    def _effect_job(self, texture, key, layer, piece, where, radius, bw, bh, k):
+        """On the worker thread: only Pillow, numpy and cairo here, nothing of GTK."""
         try:
-            pixels = self._pixel_array()
-            k = texture.get_width() / self.picture.width
-            pad = int(radius * k * 2) + 1
-            x0, y0 = max(0, int(x * k) - pad), max(0, int((y) * k) - pad)
-            x1, y1 = min(pixels.shape[1], int((x + bw) * k) + pad), min(pixels.shape[0], int((y + bh) * k) + pad)
-            piece = Image.fromarray(np.ascontiguousarray(pixels[y0:y1, x0:x1])).filter(
-                ImageFilter.GaussianBlur(radius * k))
-            made = Gdk.MemoryTexture.new(piece.width, piece.height, Gdk.MemoryFormat.R8G8B8,
-                                         GLib.Bytes.new(piece.tobytes()), piece.width * 3)
+            px0, py0, ax0, ay0, ax1, ay1 = where
+            w, h = ax1 - ax0, ay1 - ay0
+            if layer["kind"] == "blur":
+                im = Image.fromarray(piece).filter(ImageFilter.GaussianBlur(radius))
+                im = im.crop((ax0 - px0, ay0 - py0, ax1 - px0, ay1 - py0))
+            else:
+                im = Image.fromarray(piece)
+                blocks = max(2.0, radius)                      # for a mosaic the "radius" is the block size
+                small = im.resize((max(1, round(w / blocks)), max(1, round(h / blocks))), Image.BOX)
+                im = small.resize((w, h), Image.NEAREST)
+            mask = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+            cr = cairo.Context(mask)
+            cr.scale(w / bw, h / bh)
+            markup.blur_shape(cr, layer, 0, 0, bw, bh)
+            cr.set_source_rgb(1, 1, 1)
+            cr.fill()
+            mask.flush()
+            alpha = np.frombuffer(mask.get_data(), np.uint8).reshape(h, mask.get_stride() // 4, 4)[:, :w, 3]
+            rgb = np.asarray(im, np.uint16)
+            out = np.empty((h, w, 4), np.uint8)
+            out[:, :, :3] = (rgb * alpha[:, :, None].astype(np.uint16) + 127) // 255      # premultiplied
+            out[:, :, 3] = alpha
+            done = (w, h, out.tobytes())
+        except Exception:
+            done = None
+        GLib.idle_add(self._effect_done, texture, key, done)
+
+    def _effect_done(self, texture, key, done):
+        if self._blurs[0] is not texture:
+            return False
+        _t, ready, making = self._blurs
+        making.discard(key)
+        if done is None:
+            ready[key] = None
+        else:
+            w, h, data = done
             if len(ready) > 8:
                 ready.clear()
-            ready[key] = (made, x0 / k, y0 / k, piece.width / k, piece.height / k)
-        except Exception:                                      # never mind: the live blur keeps working
-            ready[key] = None
-        making.discard(key)
+            ready[key] = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,
+                                               GLib.Bytes.new(data), w * 4)
         self._redraw()
         return False
 
@@ -542,25 +575,6 @@ class ImageView(Gtk.Widget):
         k = self.texture.get_width() / self.picture.width
         r, g, b = (int(v) for v in pixels[min(pixels.shape[0] - 1, int(py * k)), min(pixels.shape[1] - 1, int(px * k))])
         return "#%02x%02x%02x" % (r, g, b)
-
-    def _mosaic(self, layer, x, y, bw, bh, cell):
-        """Blocks of the picture under a mosaic layer, as a small texture drawn with hard edges."""
-        if bw < 1 or bh < 1 or not self.texture:
-            return None
-        self._pixel_array()
-        _t, pixels, cache = self._pixels
-        k = self.texture.get_width() / self.picture.width
-        key = (layer["pts"], layer["strength"])
-        if key not in cache:
-            x0, y0 = int(x * k), int(y * k)
-            x1, y1 = max(x0 + 1, int((x + bw) * k)), max(y0 + 1, int((y + bh) * k))
-            piece = Image.fromarray(np.ascontiguousarray(pixels[y0:y1, x0:x1]))
-            blocks = max(2.0, cell * k)
-            small = piece.resize((max(1, round((x1 - x0) / blocks)), max(1, round((y1 - y0) / blocks))), Image.BOX)
-            cache.clear()
-            cache[key] = Gdk.MemoryTexture.new(small.width, small.height, Gdk.MemoryFormat.R8G8B8,
-                                               GLib.Bytes.new(small.tobytes()), small.width * 3)
-        return cache[key]
 
     def _paint_guides(self, cr, s):
         self._caret_paint(cr, s)

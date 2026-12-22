@@ -1427,7 +1427,7 @@ class Window(Gtk.ApplicationWindow):
         actions = {
             "Left": lambda: self.go(self.index - 1), "Right": lambda: self.go(self.index + 1),
             "Page_Up": lambda: self.go(self.index - 1), "Page_Down": lambda: self.go(self.index + 1),
-            "space": lambda: self.go(self.index + 1), "BackSpace": lambda: self.go(self.index - 1),
+            "BackSpace": lambda: self.go(self.index - 1),
             "Home": lambda: self.go(0), "End": lambda: self.go(len(self.paths) - 1),
             "plus": lambda: view.zoom_by(1.25), "equal": lambda: view.zoom_by(1.25), "KP_Add": lambda: view.zoom_by(1.25),
             "minus": lambda: view.zoom_by(0.8), "KP_Subtract": lambda: view.zoom_by(0.8),
