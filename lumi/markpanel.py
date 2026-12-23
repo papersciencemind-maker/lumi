@@ -8,6 +8,7 @@ from . import gradient as gradients, markup
 from .colorwell import ColorWell
 from .fontpicker import FontPicker
 from .panel_parts import section
+from .tips import tip_for
 
 SIZES = {"text": ("text_size", 0.035, 0.0025), "number": ("number_size", 0.05, 0.0025),
          "sticker": ("sticker_size", 0.14, 0.0025)}      # style key, default, value of one slider step
@@ -16,7 +17,7 @@ COLOURED = markup.STROKES + markup.ENDS + ("rect", "ellipse", "text", "number")
 
 def _slider(label, changed, low=1, high=100, shown=None):
     """A named slider that also shows its number (so settings can be matched by eye)."""
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, tooltip_text=tip_for(label))
     head = Gtk.Box()
     name = Gtk.Label(label=label, xalign=0, hexpand=True)
     value = Gtk.Entry(xalign=1, width_chars=5, max_width_chars=6, has_frame=False)   # the number can be typed
@@ -523,6 +524,7 @@ class MarkPanel(Gtk.Box):
         self.stroke_align.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
             "stroke_align", ("inside", "center", "outside")[d.get_selected()]))
         grid.attach(Gtk.Label(label="Outline sits", xalign=0, hexpand=True), 0, 1, 1, 1)
+        self.stroke_align.set_tooltip_text("Whether the outline is inside, on, or outside the shape's edge")
         grid.attach(self.stroke_align, 1, 1, 1, 1)
         self.fill_check = Gtk.CheckButton(label="Fill")
         self.fill_check.connect("toggled", lambda b: self.loading or owner.set_styles(

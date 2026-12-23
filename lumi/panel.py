@@ -5,6 +5,7 @@ from . import edit, info
 from .graphs import Curve, Histogram
 from .markpanel import MarkPanel
 from .panel_parts import section
+from .tips import explain, tip_for
 
 RATIOS = ("Free", "Original", "1:1", "4:3", "3:2", "16:9", "5:4")
 
@@ -92,6 +93,7 @@ class Panel(Gtk.Box):
         self.footer.append(row2)
         self.footer.append(self.save_button)
         self.append(self.footer)
+        explain(self)
 
     def _main_slider(self, key, label, low, high, step):
         def changed(v):
@@ -210,7 +212,7 @@ class Panel(Gtk.Box):
         twice = Gtk.GestureClick()                       # double-click the name: back to zero
         twice.connect("pressed", lambda _g, n, *_: n == 2 and scale.set_value(0))
         top.add_controller(twice)
-        top.set_tooltip_text("Double-click the name to reset")
+        top.set_tooltip_text((tip_for(label) + "\n" if tip_for(label) else "") + "Double-click the name to reset")
         # double-click on the slider itself: back to zero
         knob = Gtk.GestureClick()
         knob.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -239,6 +241,7 @@ class Panel(Gtk.Box):
             return True
         wheel.connect("scroll", scrolled)
         scale.add_controller(wheel)
+        box.set_tooltip_text(top.get_tooltip_text())
         box.append(top)
         box.append(scale)
         return box, scale
@@ -259,6 +262,7 @@ class Panel(Gtk.Box):
         row = Gtk.Box(spacing=6)
         self.ratio = Gtk.DropDown.new_from_strings(list(RATIOS))
         self.ratio.set_hexpand(True)
+        self.ratio.set_tooltip_text("Shape of the crop frame: free, as the original, or a fixed ratio")
         self.ratio.connect("notify::selected", lambda *_: self.loading or self.owner.set_ratio())
         self.swap = Gtk.ToggleButton(icon_name="object-rotate-right-symbolic", tooltip_text="Portrait / landscape")
         self.swap.set_icon_name("view-refresh-symbolic")
