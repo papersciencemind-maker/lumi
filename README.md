@@ -16,7 +16,7 @@ does the zooming and panning (GTK 4).
 | Open | Ctrl+O, or drop a file on the window |
 | Close | Esc (leaves full screen first), Ctrl+W, Ctrl+Q |
 
-Lumi runs as one window: opening another picture, or opening Lumi again, reuses it and brings it to the workspace you are on.
+Every launch opens its own window, on the workspace you are on, so each workspace can have its own pictures.
 
 ## Editing
 

@@ -8,7 +8,6 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from .loader import Loader
 from .window import CSS, Window
-from .workspace import to_this_workspace
 
 APP_ID = "io.github.papersciencemind.Lumi"
 
@@ -28,22 +27,16 @@ class App(Gtk.Application):
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         Gtk.Window.set_default_icon_name("lumi")
 
-    def _show(self, win):
-        """One window: bring it to the workspace you are on instead of taking you to the one it was left on."""
-        if win.get_mapped():
-            to_this_workspace(win)
-        win.present()
-
     def do_activate(self):
-        self._show((self.get_windows() or [None])[0] or Window(self, self.loader))
+        Window(self, self.loader).present()      # every launch gets its own window, on the workspace you are on
 
     def do_open(self, files, _n, _hint):
         for f in files:
             if f.get_path():
-                win = (self.get_windows() or [None])[0] or Window(self, self.loader)
-                win.open_path(f.get_path())      # the arrows reach the other pictures of its folder
-                self._show(win)
-                break
+                win = Window(self, self.loader)
+                win.open_path(f.get_path())
+                win.present()
+                break       # one folder per window; the arrows reach the others
 
 
 def main():
