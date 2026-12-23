@@ -262,7 +262,8 @@ class MarkPanel(Gtk.Box):
         self.no_style.add_css_class("dim-label")
         self.style_box.append(self.no_style)
         scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=False,
-                                      propagate_natural_height=False, min_content_height=430, max_content_height=430)
+                                      propagate_natural_height=False, min_content_height=430, max_content_height=430,
+                                      overlay_scrolling=False)     # the bar gets its own strip, not on top of the switches
         scroller.set_child(self.style_box)
         self.style_section = section("Style", scroller)
         self.append(self.style_section)

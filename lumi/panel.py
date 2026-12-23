@@ -63,7 +63,8 @@ class Panel(Gtk.Box):
         self.tools.append(self.hsl_section)
         self.tools.append(section("Crop and turn", self._geometry()))
         self._show_advanced()
-        scroller = Gtk.ScrolledWindow(child=body, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroller = Gtk.ScrolledWindow(child=body, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      overlay_scrolling=False)
         self.append(scroller)
 
         self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=12,
