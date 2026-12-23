@@ -33,7 +33,7 @@ CSS = b"""
 .lumi-thumb { border-radius: 7px; }
 .lumi-status { padding: 3px 14px 4px 14px; font-size: 0.88em; min-height: 26px; }
 .lumi-status button { min-height: 22px; min-width: 28px; padding: 0 2px; }
-.lumi-pill { border-radius: 999px; padding: 3px 10px; }
+.lumi-pill { border-radius: 999px; padding: 3px 10px; background-color: alpha(currentColor, 0.07); box-shadow: inset 0 0 0 1px alpha(currentColor, 0.08); }
 .lumi-side { border-left: 1px solid alpha(currentColor, 0.10); }
 .lumi-side expander-widget > box { padding: 2px 0; }
 .lumi-side .lumi-section { font-weight: 600; }
@@ -42,8 +42,9 @@ CSS = b"""
 .lumi-status .lumi-round { border-radius: 999px; min-width: 20px; min-height: 20px; padding: 0; margin: 1px 6px; font-weight: 700; border: 1.5px solid alpha(currentColor, 0.45); }
 .lumi-status .lumi-round:checked { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: white; }
 .lumi-grip { min-width: 7px; }
-.lumi-toolpill { margin: 10px; padding: 4px 6px; border-radius: 14px; background: alpha(@window_bg_color, 0.95);
-  box-shadow: 0 2px 12px alpha(black, 0.28), 0 0 0 1px alpha(currentColor, 0.10); }
+.lumi-toolpill { margin: 10px; padding: 4px 6px; border-radius: 16px; background-color: alpha(@window_bg_color, 0.74);
+  background-image: linear-gradient(to bottom, alpha(white, 0.16), alpha(white, 0.02));
+  box-shadow: 0 3px 12px alpha(black, 0.18), 0 0 0 1px alpha(currentColor, 0.12), inset 0 1px 0 alpha(white, 0.30); }
 .lumi-toolpill button { min-width: 34px; min-height: 34px; padding: 0; margin: 0; border-radius: 10px; }
 .lumi-left { border-right: 1px solid alpha(currentColor, 0.10); }
 .lumi-side .lumi-subtitle { font-weight: 700; opacity: 0.8; }
@@ -76,7 +77,8 @@ CSS = b"""
 .lumi-side .lumi-blue, .lumi-side .lumi-blue:checked, .lumi-side .lumi-blue:hover { background-color: #3b6fe0; }
 .lumi-side .lumi-purple, .lumi-side .lumi-purple:checked, .lumi-side .lumi-purple:hover { background-color: #8a5bd6; }
 .lumi-side .lumi-magenta, .lumi-side .lumi-magenta:checked, .lumi-side .lumi-magenta:hover { background-color: #d6499c; }
-.lumi-tag { background: alpha(black, 0.55); color: white; border-radius: 999px; padding: 2px 10px; margin: 8px; font-size: 0.85em; }
+.lumi-tag { background: alpha(black, 0.50); color: white; border-radius: 999px; padding: 2px 10px; margin: 8px; font-size: 0.85em;
+  box-shadow: 0 0 0 1px alpha(white, 0.18), inset 0 1px 0 alpha(white, 0.22); }
 .lumi-side .lumi-scale { padding: 2px 0 0 0; }
 """
 
