@@ -1,3 +1,4 @@
+import math
 import os
 import tempfile
 import unittest
@@ -358,3 +359,57 @@ class FormTest(unittest.TestCase):
         tri = dict(layer, form="triangle")
         im = markup.compose(Image.new("RGB", (100, 100), "white"), (tri,), None)
         self.assertEqual(im.getpixel((22, 22))[:3], (255, 255, 255))                   # a triangle's top corner is empty
+
+
+class RotateTest(unittest.TestCase):
+    W, H = 200, 100
+    BAR = {"kind": "rect", "pts": ((0.25, 0.4), (0.75, 0.6)), "color": "#ff0000", "width": 0.0, "fill": True,
+           "stroke": False}                                    # 100 x 20 pixels, centred at (100, 50)
+
+    def test_turned_shape_is_painted_turned(self):
+        im = Image.new("RGB", (self.W, self.H), (0, 0, 0))
+        out = markup.compose(im, (dict(self.BAR, angle=90),), None)
+        self.assertEqual(out.getpixel((100, 5))[:3], (255, 0, 0))        # now tall: reaches up to y = 0
+        self.assertEqual(out.getpixel((100, 95))[:3], (255, 0, 0))
+        self.assertEqual(out.getpixel((60, 50))[:3], (0, 0, 0))          # and no longer wide
+
+    def test_hit_follows_the_turn(self):
+        bar = dict(self.BAR, angle=90)
+        self.assertEqual(markup.hit([bar], 100, 10, self.W, self.H, 1), 0)
+        self.assertIsNone(markup.hit([bar], 60, 50, self.W, self.H, 1))
+
+    def test_handles_and_bounds_turn_with_the_layer(self):
+        bar = dict(self.BAR, angle=90)
+        hx, hy = markup.handles(bar, self.W, self.H)["r"]
+        self.assertAlmostEqual(hx, 100, places=6)
+        self.assertAlmostEqual(hy, 100, places=6)
+        x0, y0, x1, y1 = markup.bounds(bar, self.W, self.H)
+        self.assertAlmostEqual(x1 - x0, 20, places=6)
+        self.assertAlmostEqual(y1 - y0, 100, places=6)
+        self.assertEqual(markup.bounds(self.BAR, self.W, self.H), markup.box(self.BAR, self.W, self.H))
+
+    def test_resizing_a_turned_shape_keeps_the_other_side_still(self):
+        bar = dict(self.BAR, angle=30)
+        before = markup.handles(bar, self.W, self.H)["l"]
+        gx, gy = markup.handles(bar, self.W, self.H)["r"]
+        out = markup.reshaped(bar, "r", gx + 20 * math.cos(math.radians(30)), gy + 20 * math.sin(math.radians(30)),
+                              self.W, self.H)
+        after = markup.handles(out, self.W, self.H)["l"]
+        self.assertAlmostEqual(before[0], after[0], places=6)
+        self.assertAlmostEqual(before[1], after[1], places=6)
+        x0, y0, x1, y1 = markup.box(out, self.W, self.H)
+        self.assertAlmostEqual(x1 - x0, 120, places=6)
+        self.assertAlmostEqual(y1 - y0, 20, places=6)
+
+    def test_turning_with_the_knob(self):
+        cx, cy = markup.centre(self.BAR, self.W, self.H)
+        right = markup.turned_to(self.BAR, cx + 50, cy, self.W, self.H)    # pointer to the right: a quarter turn
+        self.assertAlmostEqual(right["angle"], 90.0, places=6)
+        near = markup.turned_to(self.BAR, cx + 50, cy - 8, self.W, self.H, step=15.0)
+        self.assertEqual(near["angle"] % 15.0, 0.0)
+        self.assertEqual(markup.turned_to(self.BAR, cx, cy - 40, self.W, self.H)["angle"], 0.0)
+
+    def test_lines_and_blurs_are_not_turned(self):
+        line = {"kind": "line", "pts": ((0.1, 0.1), (0.9, 0.9)), "angle": 45}
+        self.assertEqual(markup.angle_of(line), 0.0)
+        self.assertIsNone(markup.rotate_knob(line, self.W, self.H, 1.0))

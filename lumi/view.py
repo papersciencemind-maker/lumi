@@ -444,7 +444,7 @@ class ImageView(Gtk.Widget):
             if border:
                 waiting.append(border)
         chosen = []
-        if self.tool == "select" or self.editing or self.ctrl or self._mode in ("move", "shape", "round", "marquee"):
+        if self.tool == "select" or self.editing or self.ctrl or self._mode in ("move", "shape", "round", "rotate", "marquee"):
             chosen = [self.layers[i] for i in self.picks if i < len(self.layers)]
         if waiting or chosen or (self.ctrl and self._hover is not None):
             paint(waiting, chosen)
@@ -601,12 +601,33 @@ class ImageView(Gtk.Widget):
         width, height = self.picture.width, self.picture.height
         x0, y0, x1, y1 = markup.box(layer, width, height)
         cr.set_line_width(1.5 / s)
+        angle = markup.angle_of(layer)
         for colour, offset in (((1, 1, 1), 0), ((0.04, 0.52, 1.0), 5 / s)):
+            cr.save()
+            if angle:
+                cr.translate((x0 + x1) / 2, (y0 + y1) / 2)
+                cr.rotate(math.radians(angle))
+                cr.translate(-(x0 + x1) / 2, -(y0 + y1) / 2)
             cr.set_source_rgb(*colour)
             cr.set_dash([5 / s], offset)
             cr.rectangle(x0, y0, x1 - x0, y1 - y0)
             cr.stroke()
+            cr.restore()
         cr.set_dash([])
+        knob = markup.rotate_knob(layer, width, height, 1 / s) if with_handles else None
+        if knob:                                      # the turn button, on a short stem above the top edge
+            top = markup.turn_point((x0 + x1) / 2, y0, (x0 + x1) / 2, (y0 + y1) / 2, angle)
+            cr.set_source_rgb(0.04, 0.52, 1.0)
+            cr.move_to(*top)
+            cr.line_to(*knob)
+            cr.stroke()
+            cr.arc(knob[0], knob[1], 6 / s, 0, 2 * math.pi)
+            cr.set_source_rgb(0.04, 0.52, 1.0)
+            cr.fill_preserve()
+            cr.set_source_rgb(1, 1, 1)
+            cr.stroke()
+            cr.arc(knob[0], knob[1], 2.2 / s, 0, 2 * math.pi)
+            cr.fill()
         for x, y in (markup.handles(layer, width, height).values() if with_handles else ()):
             cr.arc(x, y, 6 / s, 0, 2 * math.pi)
             cr.set_source_rgb(1, 1, 1)
@@ -887,6 +908,10 @@ class ImageView(Gtk.Widget):
         if tool == "select":
             if len(self.picks) == 1 and self.selected < len(self.layers):
                 unit = 1 / max(1e-6, self.zoom * self._unit())
+                knob = markup.rotate_knob(self.layers[self.selected], width, height, unit)
+                if knob and math.hypot(px - knob[0], py - knob[1]) <= near * 1.4:
+                    self._mode = "rotate"
+                    return
                 for i, (hx, hy) in markup.corner_knobs(self.layers[self.selected], width, height, unit).items():
                     if math.hypot(px - hx, py - hy) <= near:
                         self._mode, self._handle_name = "round", i
@@ -942,9 +967,10 @@ class ImageView(Gtk.Widget):
                 self.layers[i]["kind"] in ("blur", "mosaic") for i in (self.picks if self._mode != "draw" else [len(self.layers) - 1])
                 if i < len(self.layers)):
             self.set_lite(True)
-        snapping = self.snap and not self._free and self._mode in ("move", "shape")
+        snapping = self.snap and not self._free and self._mode in ("move", "shape") and not (
+            self._mode == "shape" and markup.angle_of(self._before[self.selected]))
         if snapping:
-            others = [markup.box(l, width, height) for i, l in enumerate(self._before)
+            others = [markup.bounds(l, width, height) for i, l in enumerate(self._before)
                       if i not in self.picks and not l.get("hidden")]
             limit = 7 / max(1e-6, self.zoom * self._unit())
         if self._mode == "marquee":
@@ -952,7 +978,7 @@ class ImageView(Gtk.Widget):
             self.marquee = m = (min(x0, px), min(y0, py), max(x0, px), max(y0, py))
             self.picks = [i for i, l in enumerate(self.layers) if not l.get("hidden") and
                           (lambda b: b[0] < m[2] and b[2] > m[0] and b[1] < m[3] and b[3] > m[1])(
-                              markup.box(l, width, height))]
+                              markup.bounds(l, width, height))]
             self._redraw()
             return
         if self._mode == "move":
@@ -963,6 +989,9 @@ class ImageView(Gtk.Widget):
                 mx, my, self.guides = markup.snap_move(mine, others, width, height, mx, my, limit)
             for i, old in self._group.items():
                 layers[i] = markup.moved(old, mx / width, my / height)
+        elif self._mode == "rotate":                         # Ctrl: in steps of 15 degrees, as in Illustrator
+            layers[self.selected] = markup.turned_to(self._before[self.selected], px, py, width, height,
+                                                     15.0 if self.ctrl else 0.0)
         elif self._mode == "round":
             old = self._before[self.selected]
             fractions = list(markup.corner_fractions(old, width, height))

@@ -186,12 +186,18 @@ def corner_knobs(layer, width, height, unit):
     for i, (cx, cy, sx, sy) in enumerate(((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1))):
         t = 14 * unit + corner_fractions(layer, width, height)[i] * m * 0.7
         out[i] = (cx + sx * t, cy + sy * t)
+    angle = angle_of(layer)
+    if angle:
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        out = {i: turn_point(x, y, mx, my, angle) for i, (x, y) in out.items()}
     return out
 
 
 def knob_radius(layer, i, px, py, width, height, unit):
     """The corner fraction that puts corner `i`'s button at picture point (px, py)."""
     x0, y0, x1, y1 = box(layer, width, height)
+    if angle_of(layer):
+        px, py = turn_point(px, py, (x0 + x1) / 2, (y0 + y1) / 2, -angle_of(layer))
     m = max(1.0, min(x1 - x0, y1 - y0))
     cx, cy, sx, sy = ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1))[i]
     t = ((px - cx) * sx + (py - cy) * sy) / 2
@@ -323,6 +329,56 @@ def box(layer, width, height):
     return min(xs) - grow, min(ys) - grow, max(xs) + grow, max(ys) + grow
 
 
+ROTATABLE = ("rect", "ellipse", "sticker")             # shapes that can be turned (layer["angle"], in degrees)
+
+
+def angle_of(layer):
+    return float(layer.get("angle", 0.0) or 0.0) if layer["kind"] in ROTATABLE else 0.0
+
+
+def centre(layer, width, height):
+    x0, y0, x1, y1 = box(layer, width, height)
+    return (x0 + x1) / 2, (y0 + y1) / 2
+
+
+def turn_point(x, y, cx, cy, degrees):
+    """(x, y) turned `degrees` clockwise (on screen) around (cx, cy)."""
+    a = math.radians(degrees)
+    c, s = math.cos(a), math.sin(a)
+    return cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c
+
+
+def bounds(layer, width, height):
+    """Like box(), but around the layer as it is turned: what aligning, snapping and sweeping a frame go by."""
+    x0, y0, x1, y1 = box(layer, width, height)
+    angle = angle_of(layer)
+    if not angle:
+        return x0, y0, x1, y1
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    corners = [turn_point(x, y, cx, cy, angle) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def rotate_knob(layer, width, height, unit):
+    """Where the turn button sits (above the middle of the top edge), or None for a layer that cannot be turned."""
+    if layer["kind"] not in ROTATABLE:
+        return None
+    x0, y0, x1, y1 = box(layer, width, height)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return turn_point(cx, y0 - 26 * unit, cx, cy, angle_of(layer))
+
+
+def turned_to(layer, x, y, width, height, step=0.0):
+    """The layer turned so that its top points at picture point (x, y); `step` (degrees) rounds the angle."""
+    cx, cy = centre(layer, width, height)
+    angle = math.degrees(math.atan2(y - cy, x - cx)) + 90.0
+    if step:
+        angle = round(angle / step) * step
+    angle = (angle + 180.0) % 360.0 - 180.0
+    return dict(layer, angle=0.0 if abs(angle) < 1e-9 else angle)
+
+
 def _segment_distance(p, a, b):
     ax, ay, bx, by = *a, *b
     dx, dy = bx - ax, by - ay
@@ -332,11 +388,15 @@ def _segment_distance(p, a, b):
 
 def hit(layers, x, y, width, height, near):
     """Index of the topmost visible layer at picture pixel (x, y), or None."""
+    px, py = x, y
     for i in range(len(layers) - 1, -1, -1):
+        x, y = px, py
         layer = layers[i]
         if layer.get("hidden") or layer.get("locked"):
             continue
         x0, y0, x1, y1 = box(layer, width, height)
+        if angle_of(layer):                                  # look at the point from the layer's own point of view
+            x, y = turn_point(x, y, (x0 + x1) / 2, (y0 + y1) / 2, -angle_of(layer))
         if not (x0 - near <= x <= x1 + near and y0 - near <= y <= y1 + near):
             continue
         if layer["kind"] in STROKES + ENDS:
@@ -354,11 +414,14 @@ def handles(layer, width, height):
     if kind in ENDS:
         return {i: (px * width, py * height) for i, (px, py) in enumerate(layer["pts"])}
     x0, y0, x1, y1 = box(layer, width, height)
+    xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
     if kind in BOXES:
-        xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
-        return {"tl": (x0, y0), "t": (xm, y0), "tr": (x1, y0), "l": (x0, ym), "r": (x1, ym),
-                "bl": (x0, y1), "b": (xm, y1), "br": (x1, y1)}
-    return {"corner": (x1, y1)}
+        out = {"tl": (x0, y0), "t": (xm, y0), "tr": (x1, y0), "l": (x0, ym), "r": (x1, ym),
+               "bl": (x0, y1), "b": (xm, y1), "br": (x1, y1)}
+    else:
+        out = {"corner": (x1, y1)}
+    angle = angle_of(layer)
+    return {k: turn_point(x, y, xm, ym, angle) for k, (x, y) in out.items()} if angle else out
 
 
 def moved(layer, dx, dy):
@@ -374,6 +437,11 @@ def reshaped(layer, handle, x, y, width, height):
         pts[handle] = (fx, fy)
         return dict(layer, pts=tuple(pts))
     x0, y0, x1, y1 = box(layer, width, height)
+    angle = angle_of(layer)
+    if angle and kind in BOXES:                              # work in the layer's own (unturned) frame
+        c0 = ((x0 + x1) / 2, (y0 + y1) / 2)
+        x, y = turn_point(x, y, *c0, -angle)
+        fx, fy = x / width, y / height
     if kind in BOXES:
         (ax, ay), (bx, by) = layer["pts"]
         left, right, top, bottom = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
@@ -385,7 +453,13 @@ def reshaped(layer, handle, x, y, width, height):
             top = fy
         if "b" in handle:
             bottom = fy
-        return dict(layer, pts=((min(left, right), min(top, bottom)), (max(left, right), max(top, bottom))))
+        new = ((min(left, right), min(top, bottom)), (max(left, right), max(top, bottom)))
+        if angle:                                            # the side that is not dragged stays where it is on screen
+            dx = ((new[0][0] + new[1][0]) / 2 - c0[0] / width) * width
+            dy = ((new[0][1] + new[1][1]) / 2 - c0[1] / height) * height
+            tx, ty = turn_point(dx, dy, 0, 0, angle)
+            new = tuple((px + (tx - dx) / width, py + (ty - dy) / height) for px, py in new)
+        return dict(layer, pts=new)
     if kind in ANCHORED:
         cx, cy = layer["pts"][0][0] * width, layer["pts"][0][1] * height
         old = max(1.0, math.hypot(x1 - cx, y1 - cy))
@@ -397,7 +471,7 @@ def reshaped(layer, handle, x, y, width, height):
 
 def aligned_layer(layer, how, width, height):
     """Slide a layer to the left / centre / right / top / middle / bottom of the picture."""
-    x0, y0, x1, y1 = box(layer, width, height)
+    x0, y0, x1, y1 = bounds(layer, width, height)
     dx = dy = 0.0
     if how == "left":
         dx = -x0
@@ -486,7 +560,7 @@ def aligned_layers(layers, picks, how, width, height):
     """Align the layers at `picks` (indices): one of them to the picture, several to each other (their joint box).
     "hdist" / "vdist" spread three or more evenly between the outermost ones."""
     layers = list(layers)
-    boxes = {i: box(layers[i], width, height) for i in picks}
+    boxes = {i: bounds(layers[i], width, height) for i in picks}
     if how in ("hdist", "vdist"):
         axis = 0 if how == "hdist" else 1
         lo, hi = (0, 2) if axis == 0 else (1, 3)
@@ -526,7 +600,7 @@ def aligned_layers(layers, picks, how, width, height):
 
 
 def union_box(layers, picks, width, height):
-    boxes = [box(layers[i], width, height) for i in picks]
+    boxes = [bounds(layers[i], width, height) for i in picks]
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
@@ -732,6 +806,12 @@ def paint_layer(cr, layer, width, height, corner=0):
     if layer.get("clip"):                                  # only inside the picture, never out on the background
         rounded(cr, 0, 0, width, height, corner)
         cr.clip()
+    angle = angle_of(layer)
+    if angle:
+        cx, cy = centre(layer, width, height)
+        cr.translate(cx, cy)
+        cr.rotate(math.radians(angle))
+        cr.translate(-cx, -cy)
     if opacity >= 0.999:
         _paint_layer(cr, layer, width, height)
     else:
