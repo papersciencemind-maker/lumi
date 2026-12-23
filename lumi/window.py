@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import edit, info, loader as loading, markup, model
+from .i18n import tr
 from .preview import WHOLE, Preview
 from .loader import THUMB
 from .panel import Panel
@@ -822,7 +823,7 @@ class Window(Gtk.ApplicationWindow):
 
     def choose_file(self, title, done, folder=None):
         dialog = Gtk.FileDialog(title=title)
-        images = Gtk.FileFilter(name="Pictures")
+        images = Gtk.FileFilter(name=tr("Pictures"))
         images.add_pixbuf_formats()
         filters = Gio.ListStore(item_type=Gtk.FileFilter)
         filters.append(images)
@@ -1366,7 +1367,7 @@ class Window(Gtk.ApplicationWindow):
     # ---- commands
     def choose(self):
         dialog = Gtk.FileDialog(title="Open a picture")
-        images = Gtk.FileFilter(name="Pictures")
+        images = Gtk.FileFilter(name=tr("Pictures"))
         images.add_pixbuf_formats()
         filters = Gio.ListStore(item_type=Gtk.FileFilter)
         filters.append(images)

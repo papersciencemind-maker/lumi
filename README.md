@@ -18,6 +18,10 @@ does the zooming and panning (GTK 4).
 
 Every launch opens its own window, on the workspace you are on, so each workspace can have its own pictures.
 
+## Languages
+
+English, Tiếng Việt, 日本語, 中文, 한국어. Lumi follows the language chosen in MacMint Settings (`~/.config/macmint/language`), or the system language when MacMint has not set one. The texts are in `lumi/strings.txt`, in the same format as MacMint's.
+
 ## Editing
 
 Press E (or the pencil). Light (with whites and blacks), colour, effects (texture, clarity, vignette, grain), crop, straighten, turn and flip, shown as you drag. The file is

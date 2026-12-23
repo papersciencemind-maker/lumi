@@ -6,6 +6,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
+from . import i18n
 from .loader import Loader
 from .window import CSS, Window
 
@@ -40,4 +41,5 @@ class App(Gtk.Application):
 
 
 def main():
+    i18n.install()
     return App().run(sys.argv)

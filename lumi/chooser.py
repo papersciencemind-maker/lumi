@@ -7,6 +7,7 @@ from gi.repository import Gio, GLib, Gtk, Pango
 from PIL import Image
 
 from . import info, loader, markup
+from .i18n import tr
 
 TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 _textures = {}
@@ -164,7 +165,7 @@ class BackgroundChooser(Gtk.Window):
 
     def _open(self):
         dialog = Gtk.FileDialog(title="Choose a picture")
-        images = Gtk.FileFilter(name="Pictures")
+        images = Gtk.FileFilter(name=tr("Pictures"))
         images.add_pixbuf_formats()
         store = Gio.ListStore(item_type=Gtk.FileFilter)
         store.append(images)

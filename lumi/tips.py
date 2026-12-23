@@ -1,6 +1,8 @@
 """Short explanations for the panel's controls, found by the text on them (so they follow the labels)."""
 from gi.repository import Gtk
 
+from .i18n import english
+
 TIPS = {
     # Light
     "Exposure": "Makes the whole picture lighter or darker.",
@@ -68,7 +70,7 @@ TIPS = {
 
 
 def tip_for(label):
-    return TIPS.get(label.strip()) if label else None
+    return TIPS.get(english(label.strip())) if label else None
 
 
 def explain(root):

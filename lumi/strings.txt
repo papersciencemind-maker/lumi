@@ -1,0 +1,1992 @@
+# One entry per block: English, Tiếng Việt, 日本語, 中文(简体), 한국어. {} is filled in by the app. Same format as MacMint's payload/i18n/strings.txt.
+Open (Ctrl+O)
+Mở (Ctrl+O)
+開く (Ctrl+O)
+打开 (Ctrl+O)
+열기 (Ctrl+O)
+
+Fit (0) / actual size (1)
+Vừa khung (0) / kích thước thật (1)
+フィット (0) / 実寸 (1)
+适应窗口 (0) / 实际大小 (1)
+창에 맞춤 (0) / 실제 크기 (1)
+
+Edit (E)
+Chỉnh sửa (E)
+編集 (E)
+编辑 (E)
+편집 (E)
+
+Mark up: draw, text, blur, stickers (M)
+Chú thích: vẽ, chữ, làm mờ, sticker (M)
+マークアップ: 描画、文字、ぼかし、ステッカー (M)
+标注：绘制、文字、模糊、贴纸 (M)
+마크업: 그리기, 글자, 흐림, 스티커 (M)
+
+Full screen (F)
+Toàn màn hình (F)
+全画面 (F)
+全屏 (F)
+전체 화면 (F)
+
+Rotate the view (R)
+Xoay khung nhìn (R)
+表示を回転 (R)
+旋转视图 (R)
+보기 회전 (R)
+
+Zoom in (+)
+Phóng to (+)
+拡大 (+)
+放大 (+)
+확대 (+)
+
+Zoom out (−)
+Thu nhỏ (−)
+縮小 (−)
+缩小 (−)
+축소 (−)
+
+Drop a picture here, or press Ctrl+O
+Thả ảnh vào đây, hoặc nhấn Ctrl+O
+ここに画像をドロップするか Ctrl+O を押してください
+将图片拖到此处，或按 Ctrl+O
+여기에 사진을 놓거나 Ctrl+O를 누르세요
+
+Select, move, resize  (hold Ctrl with any tool)
+Chọn, di chuyển, đổi cỡ  (giữ Ctrl với bất kỳ công cụ nào)
+選択・移動・サイズ変更 (どのツールでも Ctrl を押しながら)
+选择、移动、调整大小（任何工具下按住 Ctrl）
+선택, 이동, 크기 조절 (어느 도구에서나 Ctrl 누름)
+
+Draw
+Vẽ
+描画
+绘制
+그리기
+
+Highlight
+Tô sáng
+ハイライト
+高亮
+강조
+
+Line
+Đường thẳng
+線
+线条
+선
+
+Arrow
+Mũi tên
+矢印
+箭头
+화살표
+
+Rectangle
+Hình chữ nhật
+四角形
+矩形
+사각형
+
+Circle / mark an area
+Hình tròn / khoanh vùng
+円 / 範囲を囲む
+圆形 / 圈出区域
+원 / 영역 표시
+
+Special shapes (star, triangle, heart...)
+Hình đặc biệt (sao, tam giác, trái tim...)
+特殊な図形 (星、三角、ハートなど)
+特殊形状（星形、三角形、心形等）
+특수 도형 (별, 삼각형, 하트 등)
+
+Numbered marker
+Đánh số
+番号マーカー
+编号标记
+번호 마커
+
+Text (drag a frame)
+Chữ (kéo một khung)
+文字 (枠をドラッグ)
+文字（拖出一个框）
+글자 (틀을 드래그)
+
+Blur
+Làm mờ
+ぼかし
+模糊
+흐림
+
+Mosaic
+Mosaic
+モザイク
+马赛克
+모자이크
+
+Sticker
+Sticker
+ステッカー
+贴纸
+스티커
+
+Background
+Nền
+背景
+背景
+배경
+
+Snap to edges, middles and equal gaps (hold Shift to move freely)
+Hít vào cạnh, giữa và khoảng cách đều (giữ Shift để di chuyển tự do)
+端・中央・等間隔にスナップ (Shift で自由に移動)
+吸附到边缘、中线和等距（按住 Shift 自由移动）
+가장자리·가운데·같은 간격에 맞춤 (Shift로 자유 이동)
+
+Undo (Ctrl+Z)
+Hoàn tác (Ctrl+Z)
+元に戻す (Ctrl+Z)
+撤销 (Ctrl+Z)
+실행 취소 (Ctrl+Z)
+
+Redo (Ctrl+Shift+Z)
+Làm lại (Ctrl+Shift+Z)
+やり直す (Ctrl+Shift+Z)
+重做 (Ctrl+Shift+Z)
+다시 실행 (Ctrl+Shift+Z)
+
+Text: align left
+Chữ: căn trái
+文字: 左揃え
+文字：左对齐
+글자: 왼쪽 정렬
+
+Text: centre
+Chữ: căn giữa
+文字: 中央揃え
+文字：居中
+글자: 가운데 정렬
+
+Text: align right
+Chữ: căn phải
+文字: 右揃え
+文字：右对齐
+글자: 오른쪽 정렬
+
+Put at the left edge
+Đặt sát cạnh trái
+左端に置く
+靠左边缘
+왼쪽 끝에 놓기
+
+Centre horizontally
+Căn giữa theo chiều ngang
+左右中央に置く
+水平居中
+가로 가운데
+
+Put at the right edge
+Đặt sát cạnh phải
+右端に置く
+靠右边缘
+오른쪽 끝에 놓기
+
+Put at the top
+Đặt sát cạnh trên
+上端に置く
+靠上边缘
+위쪽 끝에 놓기
+
+Centre vertically
+Căn giữa theo chiều dọc
+上下中央に置く
+垂直居中
+세로 가운데
+
+Put at the bottom
+Đặt sát cạnh dưới
+下端に置く
+靠下边缘
+아래쪽 끝에 놓기
+
+Spread evenly, left to right (3 or more)
+Dàn đều từ trái sang phải (từ 3 lớp)
+左から右へ等間隔に配置 (3 つ以上)
+从左到右均匀分布（3 个以上）
+왼쪽에서 오른쪽으로 고르게 배치 (3개 이상)
+
+Spread evenly, top to bottom (3 or more)
+Dàn đều từ trên xuống dưới (từ 3 lớp)
+上から下へ等間隔に配置 (3 つ以上)
+从上到下均匀分布（3 个以上）
+위에서 아래로 고르게 배치 (3개 이상)
+
+Original
+Gốc
+オリジナル
+原图
+원본
+
+Edited
+Đã chỉnh
+編集後
+已编辑
+편집됨
+
+Show / hide the thumbnails (T)
+Hiện / ẩn ảnh thu nhỏ (T)
+サムネイルの表示 / 非表示 (T)
+显示 / 隐藏缩略图 (T)
+미리보기 표시 / 숨기기 (T)
+
+File details (I)
+Chi tiết tệp (I)
+ファイルの詳細 (I)
+文件详情 (I)
+파일 정보 (I)
+
+Last custom colour
+Màu tùy chọn gần nhất
+最後のカスタムカラー
+最近的自定义颜色
+마지막 사용자 색상
+
+Any colour…
+Màu bất kỳ…
+任意の色…
+任意颜色…
+다른 색…
+
+Pick a colour from the picture
+Lấy màu từ ảnh
+画像から色を取得
+从图片取色
+사진에서 색 추출
+
+Font: the text changes as you browse
+Phông chữ: chữ đổi ngay khi bạn duyệt
+フォント: 閲覧中に文字が変わります
+字体：浏览时文字随之变化
+글꼴: 둘러보는 동안 글자가 바뀝니다
+
+Find a font
+Tìm phông chữ
+フォントを検索
+查找字体
+글꼴 찾기
+
+Sans
+Sans
+Sans
+Sans
+Sans
+
+Bold
+In đậm
+太字
+粗体
+굵게
+
+Italic
+In nghiêng
+斜体
+斜体
+기울임
+
+Align left
+Căn trái
+左揃え
+左对齐
+왼쪽 정렬
+
+Centre
+Giữa
+中央
+居中
+가운데
+
+Align right
+Căn phải
+右揃え
+右对齐
+오른쪽 정렬
+
+Text colour
+Màu chữ
+文字の色
+文字颜色
+글자 색
+
+Text
+Chữ
+文字
+文字
+글자
+
+Box behind the text
+Khung nền sau chữ
+文字の背景ボックス
+文字背景框
+글자 뒤 상자
+
+Box colour
+Màu khung
+ボックスの色
+框颜色
+상자 색
+
+Border
+Viền
+枠線
+边框
+테두리
+
+Border colour
+Màu viền
+枠線の色
+边框颜色
+테두리 색
+
+Shadow
+Đổ bóng
+影
+阴影
+그림자
+
+Solid
+Liền
+実線
+实线
+실선
+
+Dashed
+Nét đứt
+破線
+虚线
+파선
+
+Dotted
+Chấm
+点線
+点线
+점선
+
+Dash-dot
+Chấm gạch
+一点鎖線
+点划线
+일점쇄선
+
+Hearts
+Trái tim
+ハート
+心形
+하트
+
+Stars
+Ngôi sao
+星
+星形
+별
+
+The gap between dashes, dots, hearts or stars.
+Khoảng cách giữa các nét, chấm, trái tim hoặc ngôi sao.
+破線・点・ハート・星の間隔。
+虚线、点、心形或星形之间的间距。
+파선, 점, 하트, 별 사이의 간격.
+
+Spacing
+Khoảng cách
+間隔
+间距
+간격
+
+Highlighter (see-through, wide)
+Bút dạ quang (trong suốt, to bản)
+蛍光ペン (透明・太め)
+荧光笔（半透明、宽）
+형광펜 (투명, 굵게)
+
+How thick the line is.
+Độ dày của nét.
+線の太さ。
+线条的粗细。
+선의 굵기.
+
+Thickness
+Độ dày
+太さ
+粗细
+굵기
+
+Draw a shape, then turn it into a blur or a mosaic
+Vẽ một hình, rồi biến nó thành vùng làm mờ hoặc mosaic
+図形を描いて、ぼかしやモザイクに変えます
+先画一个形状，再把它变成模糊或马赛克
+도형을 그린 뒤 흐림이나 모자이크로 바꿉니다
+
+Effect
+Hiệu ứng
+効果
+效果
+효과
+
+None
+Không
+なし
+无
+없음
+
+Shape
+Hình dạng
+図形
+形状
+도형
+
+Ellipse
+Elip
+楕円
+椭圆
+타원
+
+Triangle
+Tam giác
+三角形
+三角形
+삼각형
+
+Diamond
+Thoi
+ひし形
+菱形
+마름모
+
+Pentagon
+Ngũ giác
+五角形
+五边形
+오각형
+
+Hexagon
+Lục giác
+六角形
+六边形
+육각형
+
+Star
+Ngôi sao
+星
+星形
+별
+
+Four-point star
+Sao bốn cánh
+四芒星
+四角星
+사각 별
+
+Heart
+Trái tim
+ハート
+心形
+하트
+
+Cross
+Chữ thập
+十字
+十字形
+십자
+
+Rounds all four corners at once. Drag an orange dot to round one corner.
+Bo cả bốn góc cùng lúc. Kéo chấm cam để bo riêng một góc.
+4 つの角を一度に丸めます。オレンジの点をドラッグすると 1 つの角だけ丸められます。
+同时圆化四个角。拖动橙色圆点可只圆化一个角。
+네 모서리를 한 번에 둥글게 합니다. 주황색 점을 끌면 한 모서리만 둥글게 됩니다.
+
+Corners  (sharp ↔ round)
+Góc  (nhọn ↔ tròn)
+角 (シャープ ↔ 丸)
+圆角（尖 ↔ 圆）
+모서리 (뾰족 ↔ 둥글게)
+
+How see-through the layer is.
+Độ trong suốt của lớp.
+レイヤーの透け具合。
+图层的透明程度。
+레이어의 투명도.
+
+Opacity
+Độ mờ đục
+不透明度
+不透明度
+불투명도
+
+Only show inside the picture
+Chỉ hiện bên trong ảnh
+画像の内側にだけ表示
+仅在图片内显示
+사진 안쪽에만 표시
+
+How big the sticker, number or text is.
+Độ lớn của sticker, số hoặc chữ.
+ステッカー・番号・文字の大きさ。
+贴纸、编号或文字的大小。
+스티커, 번호, 글자의 크기.
+
+Size
+Kích thước
+サイズ
+大小
+크기
+
+How strong the blur or mosaic is.
+Độ mạnh của vùng mờ hoặc mosaic.
+ぼかしやモザイクの強さ。
+模糊或马赛克的强度。
+흐림이나 모자이크의 강도.
+
+Blur strength
+Độ mờ
+ぼかしの強さ
+模糊强度
+흐림 강도
+
+Outline
+Đường viền
+輪郭線
+轮廓
+윤곽선
+
+Outline colour
+Màu đường viền
+輪郭線の色
+轮廓颜色
+윤곽선 색
+
+Inside
+Bên trong
+内側
+内侧
+안쪽
+
+Outside
+Bên ngoài
+外側
+外侧
+바깥쪽
+
+Outline sits
+Vị trí đường viền
+輪郭線の位置
+轮廓位置
+윤곽선 위치
+
+Whether the outline is inside, on, or outside the shape's edge
+Đường viền nằm trong, trên hay ngoài mép hình
+輪郭線を図形の端の内側・上・外側のどこに置くか
+轮廓位于形状边缘的内侧、上还是外侧
+윤곽선을 도형 가장자리의 안쪽, 위, 바깥쪽 중 어디에 둘지
+
+Fill
+Tô màu
+塗りつぶし
+填充
+채우기
+
+Fill colour
+Màu tô
+塗りつぶしの色
+填充颜色
+채우기 색
+
+Corners of the line
+Góc nối của nét
+線の角
+线条的转角
+선의 모서리
+
+Join
+Nối góc
+結合
+连接
+연결
+
+Miter
+Nhọn
+マイター
+尖角
+뾰족
+
+Round
+Tròn
+丸
+圆角
+둥글게
+
+Bevel
+Vát
+ベベル
+斜角
+비스듬히
+
+Ends of dashes and lines
+Đầu mút của nét và đường
+破線や線の端
+虚线和线条的端点
+파선과 선의 끝
+
+Cap
+Đầu mút
+線端
+端点
+끝
+
+Butt
+Cụt
+平ら
+平头
+평평
+
+Square
+Vuông
+四角
+方头
+사각
+
+What is painted first
+Cái nào vẽ trước
+先に描くもの
+先绘制哪个
+무엇을 먼저 칠할지
+
+Order
+Thứ tự
+順序
+顺序
+순서
+
+Fill, line
+Tô, viền
+塗り→線
+先填充后线条
+채우기, 선
+
+Line, fill
+Viền, tô
+線→塗り
+先线条后填充
+선, 채우기
+
+Fill with
+Tô bằng
+塗りの種類
+填充方式
+채우기 방식
+
+One colour
+Một màu
+単色
+单色
+단색
+
+Gradient
+Chuyển màu
+グラデーション
+渐变
+그라데이션
+
+Same colour as the outline
+Cùng màu với đường viền
+輪郭線と同じ色
+与轮廓相同的颜色
+윤곽선과 같은 색
+
+This colour
+Màu này
+この色
+此颜色
+이 색
+
+Colour of the chosen handle
+Màu của điểm đang chọn
+選択中のハンドルの色
+所选控制点的颜色
+선택한 핸들의 색
+
+Add a colour
+Thêm một màu
+色を追加
+添加颜色
+색 추가
+
+Remove this colour
+Bỏ màu này
+この色を削除
+移除此颜色
+이 색 삭제
+
+Where the chosen colour sits along the gradient.
+Vị trí của màu đang chọn trên dải chuyển màu.
+選択した色がグラデーション上のどこにあるか。
+所选颜色在渐变中的位置。
+선택한 색이 그라데이션에서 놓인 위치.
+
+Position
+Vị trí
+位置
+位置
+위치
+
+The angle the gradient runs at.
+Góc của dải chuyển màu.
+グラデーションの角度。
+渐变的角度。
+그라데이션의 각도.
+
+Direction (0° → right, 90° ↓)
+Hướng (0° → phải, 90° ↓)
+方向 (0° → 右、90° ↓)
+方向（0° → 右，90° ↓）
+방향 (0° → 오른쪽, 90° ↓)
+
+Sunset
+Hoàng hôn
+夕焼け
+日落
+노을
+
+Ocean
+Đại dương
+海
+海洋
+바다
+
+Gold
+Vàng kim
+ゴールド
+金色
+골드
+
+Rainbow
+Cầu vồng
+レインボー
+彩虹
+무지개
+
+Shade
+Bóng râm
+シェード
+阴影
+음영
+
+Glass
+Kính
+ガラス
+玻璃
+유리
+
+Presets
+Mẫu có sẵn
+プリセット
+预设
+프리셋
+
+Smooth squircle corners (on) or ordinary round ones (off), for the background, the picture and every shape
+Góc squircle mượt (bật) hoặc góc bo tròn thường (tắt), cho nền, ảnh và mọi hình
+滑らかなスクワークル角 (オン) か通常の丸角 (オフ)。背景・画像・すべての図形に適用
+平滑的超椭圆圆角（开）或普通圆角（关），作用于背景、图片和所有形状
+부드러운 스쿼클 모서리(켬) 또는 일반 둥근 모서리(끔). 배경, 사진, 모든 도형에 적용
+
+Squircle corners
+Góc squircle
+スクワークル角
+超椭圆圆角
+스쿼클 모서리
+
+Choose a tool or a layer to style it.
+Chọn một công cụ hoặc một lớp để chỉnh kiểu.
+ツールまたはレイヤーを選ぶとスタイルを変更できます。
+选择工具或图层以设置样式。
+도구나 레이어를 선택하면 스타일을 바꿀 수 있습니다.
+
+Style
+Kiểu
+スタイル
+样式
+스타일
+
+Picture as sticker…
+Dùng ảnh làm sticker…
+画像をステッカーにする…
+将图片用作贴纸…
+사진을 스티커로…
+
+Files in Pictures/Lumi Stickers are listed here too
+Các tệp trong Pictures/Lumi Stickers cũng hiện ở đây
+Pictures/Lumi Stickers のファイルもここに表示されます
+Pictures/Lumi Stickers 中的文件也会显示在这里
+Pictures/Lumi Stickers의 파일도 여기에 표시됩니다
+
+Stickers
+Sticker
+ステッカー
+贴纸
+스티커
+
+Fold or unfold the settings (the background stays)
+Thu gọn hoặc mở rộng phần cài đặt (nền vẫn giữ)
+設定を折りたたむ / 展開 (背景は残ります)
+折叠或展开设置（背景保留）
+설정 접기 / 펼치기 (배경은 유지)
+
+Candy
+Kẹo ngọt
+キャンディ
+糖果
+캔디
+
+Aurora
+Cực quang
+オーロラ
+极光
+오로라
+
+Mango
+Xoài
+マンゴー
+芒果
+망고
+
+Grape
+Nho
+グレープ
+葡萄
+포도
+
+Forest
+Rừng
+フォレスト
+森林
+숲
+
+Peach
+Đào
+ピーチ
+桃子
+복숭아
+
+Plain
+Màu trơn
+無地
+纯色
+단색
+
+Black
+Đen
+黒
+黑色
+검정
+
+Gray
+Xám
+グレー
+灰色
+회색
+
+White
+Trắng
+白
+白色
+흰색
+
+Any colour
+Màu bất kỳ
+任意の色
+任意颜色
+다른 색
+
+Transparent
+Trong suốt
+透明
+透明
+투명
+
+Choose background…
+Chọn nền…
+背景を選択…
+选择背景…
+배경 선택…
+
+Background dimension
+Kích thước nền
+背景のサイズ
+背景尺寸
+배경 크기
+
+Auto
+Tự động
+自動
+自动
+자동
+
+Space between the picture and the background's left and right edges.
+Khoảng cách giữa ảnh và cạnh trái, phải của nền.
+画像と背景の左右の端との間隔。
+图片与背景左右边缘之间的间距。
+사진과 배경 좌우 가장자리 사이의 간격.
+
+Margin left and right
+Lề trái và phải
+左右の余白
+左右边距
+좌우 여백
+
+Space between the picture and the background's top and bottom edges.
+Khoảng cách giữa ảnh và cạnh trên, dưới của nền.
+画像と背景の上下の端との間隔。
+图片与背景上下边缘之间的间距。
+사진과 배경 상하 가장자리 사이의 간격.
+
+Margin above and below
+Lề trên và dưới
+上下の余白
+上下边距
+상하 여백
+
+Picture position
+Vị trí ảnh
+画像の位置
+图片位置
+사진 위치
+
+Align here
+Căn vào đây
+ここに揃える
+对齐到此处
+여기에 정렬
+
+Rounded corners
+Bo tròn góc
+角を丸くする
+圆角
+둥근 모서리
+
+How round the picture's corners are.
+Độ bo tròn góc của ảnh.
+画像の角の丸さ。
+图片圆角的大小。
+사진 모서리의 둥근 정도.
+
+Picture corners
+Góc ảnh
+画像の角
+图片圆角
+사진 모서리
+
+How far the shadow spreads.
+Độ lan của bóng.
+影の広がり。
+阴影扩散的范围。
+그림자가 퍼지는 정도.
+
+Shadow size
+Cỡ bóng
+影の大きさ
+阴影大小
+그림자 크기
+
+How dark the shadow is.
+Độ đậm của bóng.
+影の濃さ。
+阴影的深浅。
+그림자의 진하기.
+
+Shadow opacity
+Độ đậm bóng
+影の不透明度
+阴影不透明度
+그림자 불투명도
+
+How round the background's corners are.
+Độ bo tròn góc của nền.
+背景の角の丸さ。
+背景圆角的大小。
+배경 모서리의 둥근 정도.
+
+Background corners
+Góc nền
+背景の角
+背景圆角
+배경 모서리
+
+Title
+Tiêu đề
+タイトル
+标题
+제목
+
+Above the picture
+Phía trên ảnh
+画像の上
+图片上方
+사진 위
+
+Caption
+Chú thích
+キャプション
+说明文字
+캡션
+
+Under the picture
+Phía dưới ảnh
+画像の下
+图片下方
+사진 아래
+
+Reset the background settings
+Đặt lại cài đặt nền
+背景の設定をリセット
+重置背景设置
+배경 설정 초기화
+
+Move the picture: use the pointer tool, or hold Ctrl and drag (or Ctrl + arrow keys). Drag the edges to resize the background.
+Di chuyển ảnh: dùng công cụ con trỏ, hoặc giữ Ctrl và kéo (hoặc Ctrl + phím mũi tên). Kéo các cạnh để đổi cỡ nền.
+画像を動かす: ポインターツールを使うか、Ctrl を押しながらドラッグ (または Ctrl + 矢印キー)。端をドラッグすると背景のサイズを変えられます。
+移动图片：使用指针工具，或按住 Ctrl 拖动（或 Ctrl + 方向键）。拖动边缘可调整背景大小。
+사진 이동: 포인터 도구를 쓰거나 Ctrl을 누른 채 드래그 (또는 Ctrl + 방향키). 가장자리를 끌어 배경 크기를 조절합니다.
+
+Layers
+Các lớp
+レイヤー
+图层
+레이어
+
+Advanced editing
+Chỉnh sửa nâng cao
+高度な編集
+高级编辑
+고급 편집
+
+Makes the whole picture lighter or darker.
+Làm cả ảnh sáng hơn hoặc tối hơn.
+画像全体を明るく、または暗くします。
+让整张图片变亮或变暗。
+사진 전체를 밝게 또는 어둡게 합니다.
+
+Pushes lights and darks apart (more) or together (less).
+Đẩy vùng sáng và tối ra xa nhau (tăng) hoặc lại gần nhau (giảm).
+明暗の差を広げる (大) か縮める (小)。
+拉开（增大）或拉近（减小）明暗差距。
+밝은 곳과 어두운 곳을 벌리거나(많이) 좁힙니다(적게).
+
+Brings back detail in the brightest parts, or makes them brighter.
+Lấy lại chi tiết ở vùng sáng nhất, hoặc làm chúng sáng hơn.
+最も明るい部分のディテールを戻す、またはさらに明るくします。
+找回最亮部分的细节，或使其更亮。
+가장 밝은 부분의 디테일을 살리거나 더 밝게 합니다.
+
+Opens up the dark parts, or deepens them.
+Làm sáng vùng tối, hoặc làm chúng tối sâu hơn.
+暗い部分を明るく起こす、またはさらに暗くします。
+提亮暗部，或使其更暗。
+어두운 부분을 밝히거나 더 어둡게 합니다.
+
+Moves the very brightest point of the picture.
+Dịch điểm sáng nhất của ảnh.
+画像の最も明るい点を動かします。
+调整图片的最亮点。
+사진의 가장 밝은 지점을 조절합니다.
+
+Moves the very darkest point of the picture.
+Dịch điểm tối nhất của ảnh.
+画像の最も暗い点を動かします。
+调整图片的最暗点。
+사진의 가장 어두운 지점을 조절합니다.
+
+Cooler (blue) to warmer (yellow).
+Từ lạnh hơn (xanh) đến ấm hơn (vàng).
+寒色 (青) から暖色 (黄) へ。
+从偏冷（蓝）到偏暖（黄）。
+차가운 색(파랑)에서 따뜻한 색(노랑)으로.
+
+Shifts the colours between green and magenta.
+Chuyển màu giữa xanh lá và tím hồng.
+色味を緑とマゼンタの間で変えます。
+在绿色与品红之间偏移颜色。
+색을 초록과 마젠타 사이로 옮깁니다.
+
+Boosts dull colours and leaves strong ones alone.
+Tăng các màu nhạt và giữ nguyên màu đã đậm.
+くすんだ色を強め、鮮やかな色はそのままにします。
+增强暗淡的颜色，保留已经鲜艳的颜色。
+칙칙한 색은 살리고 이미 진한 색은 그대로 둡니다.
+
+How strong all the colours are.
+Độ đậm của mọi màu.
+すべての色の濃さ。
+所有颜色的浓淡。
+모든 색의 진하기.
+
+Brings out or smooths fine detail such as skin and fabric.
+Làm nổi hoặc làm mịn chi tiết nhỏ như da và vải.
+肌や布地などの細部を強調、またはなめらかにします。
+突出或柔化皮肤、织物等细节。
+피부나 천 같은 미세한 디테일을 살리거나 부드럽게 합니다.
+
+Adds or removes punch in the middle tones.
+Thêm hoặc bớt độ nổi ở vùng sáng trung bình.
+中間調のメリハリを加える、または減らします。
+增加或减少中间调的力度。
+중간 톤의 힘을 더하거나 줄입니다.
+
+Darkens (or lightens) the corners.
+Làm tối (hoặc sáng) bốn góc.
+四隅を暗く (または明るく) します。
+使四角变暗（或变亮）。
+모서리를 어둡게(또는 밝게) 합니다.
+
+Adds film grain.
+Thêm hạt phim.
+フィルムのような粒子を加えます。
+添加胶片颗粒。
+필름 입자를 더합니다.
+
+Makes edges crisper.
+Làm cạnh sắc nét hơn.
+輪郭をくっきりさせます。
+让边缘更锐利。
+가장자리를 더 선명하게 합니다.
+
+Smooths out speckles, as from a dark photo.
+Làm mịn các đốm nhiễu, như ở ảnh chụp thiếu sáng.
+暗い写真に出るようなざらつきをなめらかにします。
+平滑暗光照片中的噪点。
+어두운 사진의 잡티를 매끄럽게 합니다.
+
+Light
+Ánh sáng
+ライト
+光线
+밝기
+
+Exposure
+Phơi sáng
+露出
+曝光
+노출
+
+Contrast
+Tương phản
+コントラスト
+对比度
+대비
+
+Highlights
+Vùng sáng
+ハイライト
+高光
+하이라이트
+
+Shadows
+Vùng tối
+シャドウ
+阴影
+섀도
+
+Whites
+Điểm trắng
+白レベル
+白色色阶
+화이트
+
+Blacks
+Điểm đen
+黒レベル
+黑色色阶
+블랙
+
+Colour
+Màu sắc
+カラー
+色彩
+색상
+
+Temperature
+Nhiệt độ màu
+色温度
+色温
+색온도
+
+Tint
+Sắc thái
+色合い
+色调
+틴트
+
+Vibrance
+Độ rực
+自然な彩度
+自然饱和度
+생동감
+
+Saturation
+Độ bão hòa
+彩度
+饱和度
+채도
+
+Effects
+Hiệu ứng
+効果
+效果
+효과
+
+Texture
+Kết cấu
+テクスチャ
+纹理
+텍스처
+
+Clarity
+Độ rõ nét
+明瞭度
+清晰度
+명료도
+
+Vignette
+Tối góc
+周辺減光
+暗角
+비네팅
+
+Grain
+Hạt
+粒子
+颗粒
+그레인
+
+Sharpen
+Làm nét
+シャープ
+锐化
+선명하게
+
+Denoise
+Giảm nhiễu
+ノイズ除去
+降噪
+노이즈 제거
+
+All
+Tất cả
+すべて
+全部
+전체
+
+Red
+Đỏ
+赤
+红
+빨강
+
+Green
+Xanh lá
+緑
+绿
+초록
+
+Blue
+Xanh dương
+青
+蓝
+파랑
+
+Orange
+Cam
+オレンジ
+橙
+주황
+
+Yellow
+Vàng
+黄
+黄
+노랑
+
+Aqua
+Lục lam
+アクア
+青绿
+아쿠아
+
+Purple
+Tím
+紫
+紫
+보라
+
+Magenta
+Tím hồng
+マゼンタ
+品红
+마젠타
+
+Hue
+Sắc độ
+色相
+色相
+색조
+
+Luminance
+Độ sáng
+輝度
+明度
+휘도
+
+Changes the colour of this band of tones.
+Đổi màu của dải sắc này.
+この色域の色を変えます。
+改变此色段的颜色。
+이 색 범위의 색을 바꿉니다.
+
+Makes this band of colours lighter or darker.
+Làm dải màu này sáng hơn hoặc tối hơn.
+この色域を明るく、または暗くします。
+让此色段变亮或变暗。
+이 색 범위를 밝게 또는 어둡게 합니다.
+
+Double-click the name to reset
+Bấm đúp vào tên để đặt lại
+名前をダブルクリックでリセット
+双击名称可重置
+이름을 두 번 클릭하면 초기화
+
+{}\nDouble-click the name to reset
+{}\nBấm đúp vào tên để đặt lại
+{}\n名前をダブルクリックでリセット
+{}\n双击名称可重置
+{}\n이름을 두 번 클릭하면 초기화
+
+Click to add a point, drag to bend. Right-click a point to remove it
+Bấm để thêm điểm, kéo để uốn. Bấm chuột phải vào điểm để xóa
+クリックで点を追加、ドラッグで曲げます。点を右クリックで削除
+单击添加点，拖动可弯曲。右键单击点可删除
+클릭하면 점을 추가하고 끌면 휩니다. 점을 오른쪽 클릭하면 삭제
+
+Curve
+Đường cong
+カーブ
+曲线
+곡선
+
+{} tones
+Tông {}
+{}のトーン
+{}色调
+{} 톤
+
+HSL
+HSL
+HSL
+HSL
+HSL
+
+Turn left
+Xoay trái
+左へ回転
+向左旋转
+왼쪽으로 회전
+
+Turn right
+Xoay phải
+右へ回転
+向右旋转
+오른쪽으로 회전
+
+Flip left ↔ right
+Lật trái ↔ phải
+左右反転
+左右翻转
+좌우 뒤집기
+
+Flip top ↔ bottom
+Lật trên ↔ dưới
+上下反転
+上下翻转
+상하 뒤집기
+
+Straighten
+Chỉnh thẳng
+角度補正
+拉直
+수평 맞추기
+
+Tilts the picture to level the horizon.
+Nghiêng ảnh để chỉnh thẳng đường chân trời.
+画像を傾けて水平線をまっすぐにします。
+倾斜图片以校正地平线。
+사진을 기울여 수평선을 맞춥니다.
+
+Free
+Tự do
+フリー
+自由
+자유
+
+Shape of the crop frame: free, as the original, or a fixed ratio
+Dạng khung cắt: tự do, theo ảnh gốc, hoặc tỉ lệ cố định
+切り抜き枠の形: 自由、元の比率、または固定比率
+裁剪框的形状：自由、与原图相同或固定比例
+자르기 틀의 모양: 자유, 원본 비율 또는 고정 비율
+
+Portrait / landscape
+Dọc / ngang
+縦 / 横
+竖向 / 横向
+세로 / 가로
+
+Crop
+Cắt
+切り抜き
+裁剪
+자르기
+
+Crop and turn
+Cắt và xoay
+切り抜きと回転
+裁剪与旋转
+자르기와 회전
+
+Hold: original
+Giữ: xem gốc
+長押し: 元画像
+按住：查看原图
+누르고 있기: 원본
+
+Hold to see the picture as it was (B)
+Giữ để xem ảnh như lúc đầu (B)
+押し続けると元の画像を表示 (B)
+按住可查看原图 (B)
+누르고 있으면 원래 사진을 봅니다 (B)
+
+Reset
+Đặt lại
+リセット
+重置
+초기화
+
+Undo all changes to this picture
+Hủy mọi thay đổi của ảnh này
+この画像のすべての変更を取り消す
+撤销对这张图片的所有更改
+이 사진의 모든 변경 취소
+
+Side by side
+Cạnh nhau
+並べて表示
+并排对比
+나란히 보기
+
+Original and edited together (Y)
+Ảnh gốc và ảnh đã chỉnh cạnh nhau (Y)
+元画像と編集後を並べて表示 (Y)
+原图与编辑后并排显示 (Y)
+원본과 편집본을 함께 (Y)
+
+Save copy
+Lưu bản sao
+コピーを保存
+保存副本
+사본 저장
+
+Save next to the original (Ctrl+S)
+Lưu cạnh ảnh gốc (Ctrl+S)
+元の画像の隣に保存 (Ctrl+S)
+保存到原图旁边 (Ctrl+S)
+원본 옆에 저장 (Ctrl+S)
+
+Save as…
+Lưu thành…
+名前を付けて保存…
+另存为…
+다른 이름으로 저장…
+
+Shows the histogram, the tone curve and HSL.
+Hiện biểu đồ histogram, đường cong tông màu và HSL.
+ヒストグラム、トーンカーブ、HSL を表示します。
+显示直方图、色调曲线和 HSL。
+히스토그램, 톤 커브, HSL을 표시합니다.
+
+Drag the frame on the picture to cut it down.
+Kéo khung trên ảnh để cắt nhỏ lại.
+画像上の枠をドラッグして切り取ります。
+在图片上拖动裁剪框进行裁剪。
+사진 위의 틀을 끌어 잘라냅니다.
+
+Colour of the text.
+Màu của chữ.
+文字の色。
+文字的颜色。
+글자의 색.
+
+Puts a coloured box behind the text.
+Đặt một khung màu phía sau chữ.
+文字の後ろに色付きのボックスを置きます。
+在文字后面放置彩色框。
+글자 뒤에 색 상자를 둡니다.
+
+Draws a border around the text box.
+Vẽ viền quanh khung chữ.
+文字ボックスの周りに枠線を描きます。
+在文字框周围绘制边框。
+글자 상자 둘레에 테두리를 그립니다.
+
+Adds a soft shadow.
+Thêm bóng đổ mềm.
+やわらかい影を付けます。
+添加柔和的阴影。
+부드러운 그림자를 더합니다.
+
+The form of the shape.
+Dạng của hình.
+図形の形。
+形状的样式。
+도형의 모양.
+
+The style of the line: solid, dashed, dotted, hearts or stars.
+Kiểu nét: liền, đứt, chấm, trái tim hoặc ngôi sao.
+線の種類: 実線、破線、点線、ハート、星。
+线条样式：实线、虚线、点线、心形或星形。
+선 종류: 실선, 파선, 점선, 하트, 별.
+
+Draws like a marker pen: wide and see-through.
+Vẽ như bút dạ quang: to bản và trong suốt.
+マーカーのように太く透明に描きます。
+像马克笔一样绘制：宽且半透明。
+형광펜처럼 굵고 투명하게 그립니다.
+
+Draws a line around the shape.
+Vẽ một đường quanh hình.
+図形の周りに線を描きます。
+在形状周围绘制线条。
+도형 둘레에 선을 그립니다.
+
+Fills the shape with a colour.
+Tô màu bên trong hình.
+図形を色で塗りつぶします。
+用颜色填充形状。
+도형 안을 색으로 채웁니다.
+
+One colour, or a gradient.
+Một màu, hoặc chuyển màu.
+単色またはグラデーション。
+单色或渐变。
+단색 또는 그라데이션.
+
+Uses the outline colour for the fill too.
+Dùng màu đường viền để tô luôn.
+輪郭線の色を塗りにも使います。
+填充也使用轮廓的颜色。
+윤곽선 색을 채우기에도 씁니다.
+
+The colour of the chosen handle on the gradient bar.
+Màu của điểm đang chọn trên thanh chuyển màu.
+グラデーションバーで選択中のハンドルの色。
+渐变条上所选控制点的颜色。
+그라데이션 막대에서 선택한 핸들의 색.
+
+Cuts the layer off where it goes past the picture.
+Cắt phần của lớp lòi ra ngoài ảnh.
+画像からはみ出した部分を切り取ります。
+裁掉超出图片的部分。
+사진 밖으로 나간 부분을 잘라냅니다.
+
+Save the picture under a name and place you choose.
+Lưu ảnh với tên và vị trí bạn chọn.
+選んだ名前と場所に画像を保存します。
+按你选择的名称和位置保存图片。
+선택한 이름과 위치에 사진을 저장합니다.
+
+Puts the picture on a background with margins, rounded corners and a shadow.
+Đặt ảnh lên một nền có lề, góc bo và bóng đổ.
+余白・丸い角・影付きの背景に画像を置きます。
+将图片放在带边距、圆角和阴影的背景上。
+여백, 둥근 모서리, 그림자가 있는 배경 위에 사진을 놓습니다.
+
+The shape of the background: fit around the picture, or a set ratio.
+Hình dạng của nền: ôm sát ảnh, hoặc theo tỉ lệ định sẵn.
+背景の形: 画像に合わせる、または決まった比率。
+背景的形状：贴合图片或固定比例。
+배경의 모양: 사진에 맞추거나 정해진 비율.
+
+Where the picture sits inside the background.
+Vị trí của ảnh bên trong nền.
+背景の中での画像の位置。
+图片在背景中的位置。
+배경 안에서 사진이 놓이는 위치.
+
+A line of text above the picture.
+Một dòng chữ phía trên ảnh.
+画像の上に表示する 1 行の文字。
+图片上方的一行文字。
+사진 위에 넣는 한 줄 글자.
+
+A line of text below the picture.
+Một dòng chữ phía dưới ảnh.
+画像の下に表示する 1 行の文字。
+图片下方的一行文字。
+사진 아래에 넣는 한 줄 글자.
+
+Colours without a pattern.
+Các màu trơn, không hoa văn.
+模様のない色。
+没有图案的纯色。
+무늬 없는 색.
+
+Fit to window
+Vừa khung cửa sổ
+ウィンドウに合わせる
+适应窗口
+창에 맞춤
+
+Actual size (100%)
+Kích thước thật (100%)
+実寸 (100%)
+实际大小 (100%)
+실제 크기 (100%)
+
+Full screen
+Toàn màn hình
+全画面
+全屏
+전체 화면
+
+Rotate the view
+Xoay khung nhìn
+表示を回転
+旋转视图
+보기 회전
+
+Thumbnails
+Ảnh thu nhỏ
+サムネイル
+缩略图
+미리보기
+
+Copy picture
+Chép ảnh
+画像をコピー
+复制图片
+사진 복사
+
+Show in folder
+Hiện trong thư mục
+フォルダーで表示
+在文件夹中显示
+폴더에서 보기
+
+Set as wallpaper
+Đặt làm hình nền
+壁紙に設定
+设为壁纸
+배경 화면으로 설정
+
+Edit picture
+Chỉnh sửa ảnh
+画像を編集
+编辑图片
+사진 편집
+
+Mark up
+Chú thích
+マークアップ
+标注
+마크업
+
+File details
+Chi tiết tệp
+ファイルの詳細
+文件详情
+파일 정보
+
+Move to Trash
+Chuyển vào thùng rác
+ゴミ箱に移動
+移到回收站
+휴지통으로 이동
+
+Open with
+Mở bằng
+別のアプリで開く
+打开方式
+연결 프로그램
+
+Other application…
+Ứng dụng khác…
+その他のアプリ…
+其他应用…
+다른 앱…
+
+Information
+Thông tin
+情報
+信息
+정보
+
+Edit
+Chỉnh sửa
+編集
+编辑
+편집
+
+Done cropping
+Xong việc cắt
+切り抜き完了
+完成裁剪
+자르기 완료
+
+Clear
+Xóa hết
+クリア
+清除
+지우기
+
+Nothing drawn yet
+Chưa vẽ gì
+まだ何も描かれていません
+尚未绘制任何内容
+아직 그린 것이 없습니다
+
+Name
+Tên
+名前
+名称
+이름
+
+Folder
+Thư mục
+フォルダー
+文件夹
+폴더
+
+Type
+Loại
+種類
+类型
+종류
+
+Dimensions
+Kích thước ảnh
+寸法
+尺寸
+크기(픽셀)
+
+Modified
+Sửa đổi
+更新日時
+修改时间
+수정한 날짜
+
+Camera
+Máy ảnh
+カメラ
+相机
+카메라
+
+Taken
+Ngày chụp
+撮影日時
+拍摄时间
+촬영일
+
+Drawing
+Nét vẽ
+手描き
+手绘
+그리기
+
+Number
+Số
+番号
+编号
+번호
+
+Number {}
+Số {}
+番号 {}
+编号 {}
+번호 {}
+
+Sticker {}
+Sticker {}
+ステッカー {}
+贴纸 {}
+스티커 {}
+
+Layer name
+Tên lớp
+レイヤー名
+图层名称
+레이어 이름
+
+Show / hide
+Hiện / ẩn
+表示 / 非表示
+显示 / 隐藏
+표시 / 숨기기
+
+Double-click to rename
+Bấm đúp để đổi tên
+ダブルクリックで名前を変更
+双击重命名
+두 번 클릭하여 이름 변경
+
+Locked: can't be picked or dragged on the picture
+Đã khóa: không chọn hay kéo được trên ảnh
+ロック中: 画像上で選択・移動できません
+已锁定：无法在图片上选取或拖动
+잠김: 사진 위에서 선택하거나 끌 수 없습니다
+
+Bring forward
+Đưa lên trên
+前面へ
+上移一层
+앞으로 가져오기
+
+Send back
+Đưa xuống dưới
+背面へ
+下移一层
+뒤로 보내기
+
+Delete
+Xóa
+削除
+删除
+삭제
+
+Add a folder
+Thêm thư mục
+フォルダーを追加
+添加文件夹
+폴더 추가
+
+Remove the folder from this list (files stay)
+Bỏ thư mục khỏi danh sách (tệp vẫn còn)
+このリストからフォルダーを削除 (ファイルは残ります)
+从列表中移除文件夹（文件保留）
+목록에서 폴더 제거 (파일은 그대로)
+
+Open image…
+Mở ảnh…
+画像を開く…
+打开图片…
+이미지 열기…
+
+No pictures in this folder
+Thư mục này không có ảnh
+このフォルダーに画像はありません
+此文件夹中没有图片
+이 폴더에 사진이 없습니다
+
+No pictures left in this folder
+Thư mục này không còn ảnh nào
+このフォルダーに画像は残っていません
+此文件夹中已没有图片
+이 폴더에 남은 사진이 없습니다
+
+Choose a picture
+Chọn một ảnh
+画像を選択
+选择图片
+사진 선택
+
+Open a picture
+Mở một ảnh
+画像を開く
+打开图片
+사진 열기
+
+Pictures
+Ảnh
+画像
+图片
+사진
+
+Save as
+Lưu thành
+名前を付けて保存
+另存为
+다른 이름으로 저장
+
+Saving…
+Đang lưu…
+保存中…
+正在保存…
+저장 중…
+
+Saved {}
+Đã lưu {}
+{} を保存しました
+已保存 {}
+{} 저장됨
+
+Could not open this picture.\nThe file may be damaged or of an unsupported kind.
+Không mở được ảnh này.\nTệp có thể bị hỏng hoặc thuộc loại không được hỗ trợ.
+この画像を開けませんでした。\nファイルが壊れているか、未対応の形式かもしれません。
+无法打开这张图片。\n文件可能已损坏或格式不受支持。
+이 사진을 열 수 없습니다.\n파일이 손상되었거나 지원하지 않는 형식일 수 있습니다.
+
+Could not save the picture
+Không lưu được ảnh
+画像を保存できませんでした
+无法保存图片
+사진을 저장할 수 없습니다
+
+Could not set the wallpaper
+Không đặt được hình nền
+壁紙を設定できませんでした
+无法设置壁纸
+배경 화면을 설정할 수 없습니다
+
+Could not move it to the Trash
+Không chuyển được vào thùng rác
+ゴミ箱に移動できませんでした
+无法移到回收站
+휴지통으로 이동할 수 없습니다
+
+Move this picture to the Trash?
+Chuyển ảnh này vào thùng rác?
+この画像をゴミ箱に移動しますか?
+将这张图片移到回收站吗？
+이 사진을 휴지통으로 이동할까요?
+
+Cancel
+Hủy
+キャンセル
+取消
+취소
+
+Close without saving?
+Đóng mà không lưu?
+保存せずに閉じますか?
+不保存就关闭吗？
+저장하지 않고 닫을까요?
+
+{} picture(s) have changes that were not saved.
+{} ảnh có thay đổi chưa được lưu.
+{} 枚の画像に未保存の変更があります。
+有 {} 张图片的更改尚未保存。
+{}장의 사진에 저장하지 않은 변경이 있습니다.
+
+Discard changes
+Bỏ thay đổi
+変更を破棄
+放弃更改
+변경 사항 버리기
+
+Whether the outline is inside, on, or outside the shape's edge.
+Đường viền nằm trong, trên hay ngoài mép hình.
+輪郭線を図形の端の内側・上・外側のどこに置くか。
+轮廓位于形状边缘的内侧、上还是外侧。
+윤곽선을 도형 가장자리의 안쪽, 위, 바깥쪽 중 어디에 둘지.
