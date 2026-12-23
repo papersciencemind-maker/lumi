@@ -8,6 +8,7 @@ from . import gradient as gradients, markup
 from .colorwell import ColorWell
 from .fontpicker import FontPicker
 from .panel_parts import section
+from .switch import Toggle
 from .tips import tip_for
 
 SIZES = {"text": ("text_size", 0.035, 0.0025), "number": ("number_size", 0.05, 0.0025),
@@ -188,23 +189,23 @@ class MarkPanel(Gtk.Box):
             self.aligns.append(b)
             row.append(b)
         self.text_box.append(row)
-        grid = Gtk.Grid(row_spacing=6, column_spacing=10, margin_top=2)
+        grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=2)
         self.text_colour = ColorWell(lambda c, a: owner.set_style("text_color", c), tip="Text colour")
-        grid.attach(Gtk.Label(label="Text", xalign=0, hexpand=True), 0, 0, 1, 1)
-        grid.attach(self.text_colour, 1, 0, 1, 1)
-        self.box_fill = Gtk.CheckButton(label="Box behind the text")
-        self.box_fill.connect("toggled", lambda b: self.loading or owner.set_style("box", b.get_active()))
+        text_row = Gtk.Box(spacing=8)
+        text_row.append(Gtk.Label(label="Text", xalign=0, hexpand=True))
+        text_row.append(self.text_colour)
+        grid.append(text_row)
         self.box_colour = ColorWell(lambda c, a: owner.set_style("box_color", c), tip="Box colour")
-        grid.attach(self.box_fill, 0, 1, 1, 1)
-        grid.attach(self.box_colour, 1, 1, 1, 1)
-        self.outline = Gtk.CheckButton(label="Border")
-        self.outline.connect("toggled", lambda b: self.loading or owner.set_style("outline", b.get_active()))
+        self.box_fill = Toggle("Box behind the text", extra=self.box_colour)
+        self.box_fill.connect("toggled", lambda b: self.loading or owner.set_style("box", b.get_active()))
+        grid.append(self.box_fill)
         self.border_colour = ColorWell(lambda c, a: owner.set_style("outline_color", c), tip="Border colour")
-        grid.attach(self.outline, 0, 2, 1, 1)
-        grid.attach(self.border_colour, 1, 2, 1, 1)
-        self.shadow = Gtk.CheckButton(label="Shadow")
+        self.outline = Toggle("Border", extra=self.border_colour)
+        self.outline.connect("toggled", lambda b: self.loading or owner.set_style("outline", b.get_active()))
+        grid.append(self.outline)
+        self.shadow = Toggle("Shadow")
         self.shadow.connect("toggled", lambda b: self.loading or owner.set_style("shadow", b.get_active()))
-        grid.attach(self.shadow, 0, 3, 2, 1)
+        grid.append(self.shadow)
         row = grid
         self.text_box.append(row)
         self.style_box.append(self.text_box)
@@ -218,7 +219,7 @@ class MarkPanel(Gtk.Box):
         self.dash_row = row
         self.gap = _slider("Spacing", lambda v: self.loading or owner.set_style("gap", v / 50.0), 10, 200,
                            lambda v: "%d%%" % round(v * 2))
-        self.marker = Gtk.CheckButton(label="Highlighter (see-through, wide)")
+        self.marker = Toggle("Highlighter (see-through, wide)")
         self.marker.connect("toggled", lambda b: self.loading or owner.set_style("marker", b.get_active()))
         self.thickness = _slider("Thickness", lambda v: self.loading or owner.set_style("width", v * 0.0004))
         self.effect_row = Gtk.Box(spacing=8, tooltip_text="Draw a shape, then turn it into a blur or a mosaic")
@@ -242,7 +243,7 @@ class MarkPanel(Gtk.Box):
         self.corners = _slider("Corners  (sharp ↔ round)", lambda v: self.loading or owner.set_style("round", v / 200.0),
                                0, 100)
         self.opacity = _slider("Opacity", lambda v: self.loading or owner.set_style("opacity", v / 100.0), 10, 100)
-        self.clip = Gtk.CheckButton(label="Only show inside the picture")
+        self.clip = Toggle("Only show inside the picture")
         self.clip.connect("toggled", lambda b: self.loading or owner.set_style("clip", b.get_active()))
         self.size = _slider("Size", self._size_changed)
         self.strength = _slider("Blur strength", self._strength_changed)
@@ -514,24 +515,24 @@ class MarkPanel(Gtk.Box):
         """Outline (own colour, drawn inside / on / outside the edge) and fill (a colour or a gradient)."""
         self.current_colour = markup.PALETTE[0]
         self.shape_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        grid = Gtk.Grid(row_spacing=6, column_spacing=10)
-        self.stroke_check = Gtk.CheckButton(label="Outline")
-        self.stroke_check.connect("toggled", lambda b: self.loading or owner.set_style("stroke", b.get_active()))
+        grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.stroke_well = ColorWell(lambda c, a: owner.set_style("color", c), tip="Outline colour")
-        grid.attach(self.stroke_check, 0, 0, 1, 1)
-        grid.attach(self.stroke_well, 1, 0, 1, 1)
+        self.stroke_check = Toggle("Outline", extra=self.stroke_well)
+        self.stroke_check.connect("toggled", lambda b: self.loading or owner.set_style("stroke", b.get_active()))
+        grid.append(self.stroke_check)
         self.stroke_align = Gtk.DropDown.new_from_strings(["Inside", "Centre", "Outside"])
         self.stroke_align.connect("notify::selected", lambda d, _p: self.loading or owner.set_style(
             "stroke_align", ("inside", "center", "outside")[d.get_selected()]))
-        grid.attach(Gtk.Label(label="Outline sits", xalign=0, hexpand=True), 0, 1, 1, 1)
+        align_row = Gtk.Box(spacing=8)
+        align_row.append(Gtk.Label(label="Outline sits", xalign=0, hexpand=True))
         self.stroke_align.set_tooltip_text("Whether the outline is inside, on, or outside the shape's edge")
-        grid.attach(self.stroke_align, 1, 1, 1, 1)
-        self.fill_check = Gtk.CheckButton(label="Fill")
+        align_row.append(self.stroke_align)
+        grid.append(align_row)
+        self.fill_well = ColorWell(lambda c, a: owner.set_style("fill_color", c), tip="Fill colour")
+        self.fill_check = Toggle("Fill", extra=self.fill_well)
         self.fill_check.connect("toggled", lambda b: self.loading or owner.set_styles(
             {"fill": b.get_active(), "stroke": self.stroke_check.get_active()}))
-        self.fill_well = ColorWell(lambda c, a: owner.set_style("fill_color", c), tip="Fill colour")
-        grid.attach(self.fill_check, 0, 2, 1, 1)
-        grid.attach(self.fill_well, 1, 2, 1, 1)
+        grid.append(self.fill_check)
         self.shape_box.append(grid)
         self.shape_box.join_row = self._choice("Join", "join", (("miter", "Miter"), ("round", "Round"), ("bevel", "Bevel")),
                                            "Corners of the line")
@@ -547,7 +548,7 @@ class MarkPanel(Gtk.Box):
         self.fill_kind.connect("notify::selected", self._fill_kind_changed)
         row.append(self.fill_kind)
         self.fill_box.append(row)
-        self.same_colour = Gtk.CheckButton(label="Same colour as the outline", active=True)
+        self.same_colour = Toggle("Same colour as the outline", active=True)
         self.same_colour.connect("toggled", self._same_colour_changed)
         self.fill_box.append(self.same_colour)
         self.fill_palette = Gtk.Box()                        # kept for older code: the fill colour well does the job

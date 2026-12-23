@@ -5,6 +5,7 @@ from . import edit, info
 from .graphs import Curve, Histogram
 from .markpanel import MarkPanel
 from .panel_parts import section
+from .switch import Toggle
 from .tips import explain, tip_for
 
 RATIOS = ("Free", "Original", "1:1", "4:3", "3:2", "16:9", "5:4")
@@ -42,8 +43,7 @@ class Panel(Gtk.Box):
         body.append(self.tools)
         self.marks = MarkPanel(owner)
         body.append(self.marks)
-        self.advanced = Gtk.CheckButton(label="Advanced editing", active=bool(info.load_settings().get("advanced")))
-        self.advanced.set_focus_on_click(False)
+        self.advanced = Toggle("Advanced editing", active=bool(info.load_settings().get("advanced")))
         self.advanced.connect("toggled", self._advanced_toggled)
         self.tools.append(self.advanced)
         self.histogram = Histogram()
