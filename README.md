@@ -5,7 +5,7 @@ does the zooming and panning (GTK 4).
 
 | | |
 |---|---|
-| Next / previous picture | ← → , Space, Backspace, Home, End |
+| Next / previous picture | ← → , Page Up / Page Down, Backspace, Home, End |
 | Zoom | mouse wheel, pinch, + − ; 0 fit, 1 actual size, double-click |
 | Move a zoomed picture | drag, or two fingers on a touchpad |
 | Full screen | F or F11 |
@@ -14,6 +14,9 @@ does the zooming and panning (GTK 4).
 | Menu: fit, 100 %, copy, show in folder, set as wallpaper, Open with, details, Trash | right click |
 | File details / Edit / Mark up / Move to Trash | I / E / M / Delete |
 | Open | Ctrl+O, or drop a file on the window |
+| Close | Esc (leaves full screen first), Ctrl+W, Ctrl+Q |
+
+Lumi runs as one window: opening another picture, or opening Lumi again, reuses it and brings it to the workspace you are on.
 
 ## Editing
 
