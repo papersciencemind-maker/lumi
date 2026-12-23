@@ -214,8 +214,9 @@ class ImageView(Gtk.Widget):
     def _clamp(self):
         w, h = self._size()
         s = self.zoom * self._unit()
-        self.ox = clamp_offset(self.ox, w * s, self.get_width())
-        self.oy = clamp_offset(self.oy, h * s, self.get_height())
+        room = 2 * CROP_ROOM if self.crop else 0
+        self.ox = clamp_offset(self.ox, w * s + room, self.get_width())
+        self.oy = clamp_offset(self.oy, h * s + room, self.get_height())
 
     def can_pan(self):
         if not self.picture:
@@ -239,7 +240,7 @@ class ImageView(Gtk.Widget):
 
     # ---- zooming: the wheel sets a target, each frame moves part of the way there
     def zoom_to(self, zoom, at=None, fit=False, smooth=True):
-        if not self.picture or self.crop:
+        if not self.picture:
             return
         self.fit = fit
         self.target = self._fit_zoom() if fit else max(MIN_ZOOM, min(MAX_ZOOM, zoom))
@@ -1207,8 +1208,6 @@ class ImageView(Gtk.Widget):
             self.set_cursor(Gdk.Cursor.new_from_name(names[hit]) if hit else None)
 
     def _scroll(self, ctl, dx, dy):
-        if self.crop:
-            return True
         state = ctl.get_current_event_state()
         smooth = ctl.get_unit() == Gdk.ScrollUnit.SURFACE
         if smooth and not state & Gdk.ModifierType.CONTROL_MASK:   # two fingers on a touchpad move the picture
@@ -1240,6 +1239,7 @@ class ImageView(Gtk.Widget):
             return
         if self.crop:
             self._handle, self._crop0 = self._hit(x, y), list(self.crop)
+            self._drag0 = (self.ox, self.oy)           # a drag that misses the frame moves the zoomed picture
             return
         if self.tool:
             if self.typing and self.picture:
@@ -1273,6 +1273,11 @@ class ImageView(Gtk.Widget):
                 self.crop = move_crop(self._crop0, self._handle, dx / pw, dy / ph, self.crop_lock)
                 self._redraw()
                 self.emit("crop-changed")
+            elif self.can_pan():
+                self.ox, self.oy = self._drag0[0] + dx, self._drag0[1] + dy
+                self._clamp()
+                self._redraw()
+                self.emit("moved")
             return
         if self.tool:
             state = _g.get_current_event_state()
@@ -1325,7 +1330,5 @@ class ImageView(Gtk.Widget):
                 self.fit_to_window()
 
     def _pinch(self, gesture, scale):
-        if self.crop:
-            return
         ok, x, y = gesture.get_bounding_box_center()
         self.zoom_to(self._pinch0 * scale, self._from_middle(x, y) if ok else None, smooth=False)

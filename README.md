@@ -25,7 +25,7 @@ English, Tiếng Việt, 日本語, 中文, 한국어. Lumi follows the language
 ## Editing
 
 Press E (or the pencil). Light (with whites and blacks), colour, effects (texture, clarity, vignette, grain), crop, straighten, turn and flip, shown as you drag. The file is
-never changed: **Save copy** (Ctrl+S) writes `name-edited.jpg` beside it. While marking up or editing (also while cropping), hold **Space** and drag to move the canvas (as in Photoshop); in the plain viewer Space does nothing (use the arrow keys). Hold **B** to see the original, or press **Y** for side by side.
+never changed: **Save copy** (Ctrl+S) writes `name-edited.jpg` beside it. While cropping you can zoom with the wheel, the **+** / **−** buttons or a pinch, and drag outside the frame to move the picture. While marking up or editing (also while cropping), hold **Space** and drag to move the canvas (as in Photoshop); in the plain viewer Space does nothing (use the arrow keys). Hold **B** to see the original, or press **Y** for side by side.
 Double-click a slider to reset it; drag the panel's left edge to resize it.
 Tick **Advanced editing** for the histogram, the tone curve (all, red, green, blue) and HSL.
 

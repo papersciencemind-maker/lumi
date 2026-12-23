@@ -983,7 +983,7 @@ class Window(Gtk.ApplicationWindow):
         def settled():
             self._settling = 0
             path = self.current()
-            if path and not edit.plain_pixels(self.edits.get(path, edit.NEUTRAL)) and not self.cropping:
+            if path and not edit.plain_pixels(self.edits.get(path, edit.NEUTRAL)):
                 self.refresh()
             return False
         self._settling = GLib.timeout_add(120, settled)
