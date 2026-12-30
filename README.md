@@ -1,5 +1,7 @@
 # Lumi
 
+☕ Support my work: https://ko-fi.com/jimmakearts
+
 A smooth picture viewer for Linux Mint Cinnamon, made to sit beside MacMint. The graphics card
 does the zooming and panning (GTK 4).
 
