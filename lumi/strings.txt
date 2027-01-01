@@ -1990,3 +1990,33 @@ Whether the outline is inside, on, or outside the shape's edge.
 輪郭線を図形の端の内側・上・外側のどこに置くか。
 轮廓位于形状边缘的内侧、上还是外侧。
 윤곽선을 도형 가장자리의 안쪽, 위, 바깥쪽 중 어디에 둘지.
+
+Pick a colour from the screen
+Hút màu trên màn hình
+画面から色を取得
+从屏幕取色
+화면에서 색 추출
+
+Colour code, such as #0a84ff
+Mã màu, ví dụ #0a84ff
+カラーコード（例：#0a84ff）
+颜色代码，例如 #0a84ff
+색상 코드(예: #0a84ff)
+
+Copy the colour code
+Chép mã màu
+カラーコードをコピー
+复制颜色代码
+색상 코드 복사
+
+Click to pick  ·  Esc to cancel
+Bấm để lấy màu  ·  Esc để hủy
+クリックで取得  ·  Esc で中止
+点击取色  ·  Esc 取消
+클릭하여 추출  ·  Esc로 취소
+
+Recent
+Gần đây
+最近使った色
+最近使用
+최근 사용

@@ -5,7 +5,8 @@ import re
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from . import gradient as gradients, markup
-from .colorwell import ColorWell
+from . import colours
+from .colorwell import ColorPopover, ColorWell, eyedrop
 from .fontpicker import FontPicker
 from .panel_parts import section
 from .switch import Toggle
@@ -161,11 +162,14 @@ class MarkPanel(Gtk.Box):
                                      lambda: owner.set_style("color", self.recent), 24, 24)
         self.recent_swatch.set_visible(False)
         self.colours.append(self.recent_swatch)
-        self.colours.append(_swatch(self._paint_wheel, "Any colour…", self._pick_colour, 24, 24))
-        drop = Gtk.Button(icon_name="color-select-symbolic", tooltip_text="Pick a colour from the picture")
+        wheel = _swatch(self._paint_wheel, "Any colour…", lambda: self.any_colour.open_at(
+            wheel, self.recent or owner.style.get("color", "#ff3b30")), 24, 24)
+        self.any_colour = ColorPopover(lambda colour, _a: self._picked(colour))
+        self.colours.append(wheel)
+        drop = Gtk.Button(icon_name="color-select-symbolic", tooltip_text="Pick a colour from the screen")
         drop.add_css_class("flat")
         drop.set_focus_on_click(False)
-        drop.connect("clicked", lambda *_: owner.begin_pick(self._picked))
+        drop.connect("clicked", lambda *_: eyedrop(owner, self._drop))
         self.colours.append(drop)
         self.custom = self.colours
         self.style_box.append(self.colours)
@@ -323,8 +327,11 @@ class MarkPanel(Gtk.Box):
                 cr.paint()
             grid.append(_swatch(paint, ident.title(), lambda k=ident: owner.set_backdrop({"bg": k}), 54, 40,
                                 lambda k=ident: self.backdrop and self.backdrop["bg"] == k))
-        grid.append(_swatch(lambda cr, w, h: self._paint_gear(cr, w, h), "Any colour", self._pick_background_colour,
-                            54, 40, lambda: self.backdrop and self.backdrop["bg"] == "color"))
+        gear = _swatch(lambda cr, w, h: self._paint_gear(cr, w, h), "Any colour", lambda: self.bg_colour.open_at(
+            gear, (self.backdrop or {}).get("color") or "#5e5ce6"), 54, 40,
+            lambda: self.backdrop and self.backdrop["bg"] == "color")
+        self.bg_colour = ColorPopover(lambda colour, _a: owner.set_backdrop({"bg": "color", "color": colour}))
+        grid.append(gear)
         grid.append(_swatch(self._paint_checker, "Transparent", lambda: owner.set_backdrop({"bg": "none"}), 54, 40,
                             lambda: self.backdrop and self.backdrop["bg"] == "none"))
         self.bg_body.append(grid)
@@ -452,37 +459,15 @@ class MarkPanel(Gtk.Box):
         cr.arc(cx, cy, radius * 0.28, 0, 2 * math.pi)
         cr.fill()
 
+    def _drop(self, colour):
+        colours.remember(colour)
+        self._picked(colour)
+
     def _picked(self, colour):
         self.recent = colour
         self.recent_swatch.set_visible(True)
         self.recent_swatch.area.queue_draw()
         self.owner.set_style("color", colour)
-
-    def _pick_colour(self):
-        dialog = Gtk.ColorDialog(with_alpha=False)
-
-        def chosen(d, result):
-            try:
-                c = d.choose_rgba_finish(result)
-            except GLib.Error:
-                return
-            self.recent = "#%02x%02x%02x" % tuple(round(v * 255) for v in (c.red, c.green, c.blue))
-            self.recent_swatch.set_visible(True)
-            self.recent_swatch.area.queue_draw()
-            self.owner.set_style("color", self.recent)
-        dialog.choose_rgba(self.owner, None, None, chosen)
-
-    def _pick_background_colour(self):
-        dialog = Gtk.ColorDialog(with_alpha=False)
-
-        def chosen(d, result):
-            try:
-                c = d.choose_rgba_finish(result)
-            except GLib.Error:
-                return
-            self.owner.set_backdrop({"bg": "color", "color": "#%02x%02x%02x" % tuple(
-                round(v * 255) for v in (c.red, c.green, c.blue))})
-        dialog.choose_rgba(self.owner, None, None, chosen)
 
     def _add_sticker_file(self, path):
         image = Gtk.Image.new_from_file(path)
